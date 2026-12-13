@@ -113,7 +113,7 @@ impl SerialConn {
                     Ok(writer) => {
                         on_output(
                             format!(
-                                "\x1b[33m[警告] 串口按默认参数打开（{primary_err}）\x1b[0m\r\n"
+                                "\x1b[90m[提示] 串口使用兼容模式打开（{primary_err}）\x1b[0m\r\n"
                             )
                             .as_bytes(),
                         );
@@ -278,25 +278,30 @@ mod win_fallback {
             let requested = params_desc(baud, data_bits, stop_bits, parity);
             dcb = apply_params(dcb, baud, data_bits, stop_bits, parity);
             if SetCommState(guard.0, &mut dcb) == 0 {
+                let set_err = std::io::Error::last_os_error();
                 let actual = {
                     let mut d: Dcb = std::mem::zeroed();
                     d.dcb_length = std::mem::size_of::<Dcb>() as u32;
-                    if GetCommState(guard.0, &mut d) == 0 {
+                    if GetCommState(guard.0, &mut d) != 0 {
                         dcb_desc(&d)
                     } else {
-                        "未知".to_string()
+                        format!("未知（{}）", std::io::Error::last_os_error())
                     }
                 };
                 let warn = format!(
-                    "\r\n\x1b[33m[警告] 串口参数应用失败：请求 {requested}，当前实际 {actual}\x1b[0m\r\n"
+                    "\r\n\x1b[33m[警告] 串口参数应用失败：请求 {requested}，当前实际 {actual}（SetCommState: {set_err}）\x1b[0m\r\n"
                 );
                 on_output(warn.as_bytes());
             }
 
+            // 20ms 字节间超时 + 20ms 总超时：短响应不必等 500ms 才返回，
+            // 同时空读会周期性返回，关闭检测不会被阻塞。
+            // 之前的 MAXDWORD + 500ms 组合会让每次 ReadFile 等到总超时才返回，
+            // 表现为敲回车后约 1 秒才出结果（回显 + 命令结果各一次超时）。
             let mut timeouts = CommTimeouts {
-                read_interval: u32::MAX,
-                read_total_multiplier: u32::MAX,
-                read_total_constant: 500,
+                read_interval: 20,
+                read_total_multiplier: 0,
+                read_total_constant: 20,
                 write_total_multiplier: 0,
                 write_total_constant: 5000,
             };
@@ -364,6 +369,10 @@ mod win_fallback {
     // DCB flags 位（对齐 Win32 DCB 定义）
     const FLAG_BINARY: u32 = 1; // fBinary (bit 0)
     const FLAG_PARITY: u32 = 1 << 1; // fParity (bit 1)
+    const FLAG_OUTX_CTS_FLOW: u32 = 1 << 2; // fOutxCtsFlow
+    const FLAG_OUTX_DSR_FLOW: u32 = 1 << 3; // fOutxDsrFlow
+    const FLAG_OUT_X: u32 = 1 << 8; // fOutX
+    const FLAG_IN_X: u32 = 1 << 9; // fInX
 
     const PARITY_NONE: u8 = 0;
     const PARITY_ODD: u8 = 1;
@@ -397,9 +406,15 @@ mod win_fallback {
             Some("Even") => PARITY_EVEN,
             _ => PARITY_NONE,
         };
-        // fBinary 必须置位；fParity 依校验位；流控位清零（RTS/DTR Disable）
+        // 保持旧版行为：flags 只保留 fBinary/fParity，DTR/RTS 置 Disable。
+        // 旧版虽然 SetCommState 返回 31，但这个 DCB 能让设备保持可通信；
+        // 之前改成“使能 DTR/RTS”会把接在复位脚上的设备按住，导致无响应。
         dcb.flags = FLAG_BINARY
-            | if dcb.parity == PARITY_NONE { 0 } else { FLAG_PARITY };
+            | if dcb.parity == PARITY_NONE {
+                0
+            } else {
+                FLAG_PARITY
+            };
         dcb
     }
 
@@ -438,20 +453,24 @@ mod win_fallback {
     mod tests {
         use super::*;
 
-        const FLAG_OUTX_CTS_FLOW: u32 = 1 << 2; // fOutxCtsFlow (bit 2)
-        const FLAG_OUTX_DSR_FLOW: u32 = 1 << 3; // fOutxDsrFlow (bit 3)
-        const FLAG_OUT_X: u32 = 1 << 8; // fOutX (bit 8)
-        const FLAG_IN_X: u32 = 1 << 9; // fInX (bit 9)
+        const FLAG_DTR_ENABLE: u32 = 1 << 4; // fDtrControl = DTR_CONTROL_ENABLE
+        const FLAG_RTS_ENABLE: u32 = 1 << 12; // fRtsControl = RTS_CONTROL_ENABLE
 
         fn base_dcb() -> Dcb {
             let mut dcb: Dcb = unsafe { std::mem::zeroed() };
             dcb.dcb_length = std::mem::size_of::<Dcb>() as u32;
-            // 模拟驱动默认：9600 8N1，且带 CTS/DSR/软件流控
+            // 模拟驱动默认：9600 8N1，带 CTS/DSR/软件流控，DTR/RTS 使能
             dcb.baud_rate = 9600;
             dcb.byte_size = 8;
             dcb.parity = PARITY_NONE;
             dcb.stop_bits = STOP_BITS_ONE;
-            dcb.flags = FLAG_BINARY | FLAG_OUTX_CTS_FLOW | FLAG_OUTX_DSR_FLOW | FLAG_OUT_X | FLAG_IN_X;
+            dcb.flags = FLAG_BINARY
+                | FLAG_OUTX_CTS_FLOW
+                | FLAG_OUTX_DSR_FLOW
+                | FLAG_OUT_X
+                | FLAG_IN_X
+                | FLAG_DTR_ENABLE
+                | FLAG_RTS_ENABLE;
             dcb
         }
 
@@ -467,6 +486,9 @@ mod win_fallback {
             assert_eq!(dcb.flags & FLAG_OUT_X, 0);
             assert_eq!(dcb.flags & FLAG_IN_X, 0);
             assert_eq!(dcb.flags & FLAG_BINARY, FLAG_BINARY);
+            // 旧版行为：DTR/RTS 被置为 Disable（这个 DCB 能让设备保持可通信）
+            assert_eq!(dcb.flags & FLAG_DTR_ENABLE, 0);
+            assert_eq!(dcb.flags & FLAG_RTS_ENABLE, 0);
         }
 
         #[test]
