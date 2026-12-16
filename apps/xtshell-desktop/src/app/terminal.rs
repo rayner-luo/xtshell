@@ -216,6 +216,9 @@ impl XtShellApp {
                         });
                     tab_scroll_max_x =
                         (scroll_output.content_size.x - scroll_output.inner_rect.width()).max(0.0);
+                    // Keep wheel/trackpad horizontal scrolling in sync with our
+                    // controlled offset so it is not reset next frame.
+                    tab_scroll_x = scroll_output.state.clamped_offset().x;
                     if reveal_active {
                         if let Some(rect) = active_tab_rect {
                             let view = scroll_output.inner_rect;
