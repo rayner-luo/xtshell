@@ -117,6 +117,8 @@ fn table(zh: &str) -> Option<(&'static str, &'static str)> {
         "邮箱" => Some(("郵箱", "Email")),
         "项目" => Some(("項目", "Project")),
         "关闭" => Some(("關閉", "Close")),
+        "向左滚动标签页" => Some(("向左滾動標籤頁", "Scroll tabs left")),
+        "向右滚动标签页" => Some(("向右滾動標籤頁", "Scroll tabs right")),
         "重命名会话" => Some(("重命名會話", "Rename Session")),
         "克隆会话" => Some(("克隆會話", "Clone Session")),
         "关闭会话" => Some(("關閉會話", "Close Session")),

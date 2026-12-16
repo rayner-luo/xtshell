@@ -6,6 +6,51 @@ use super::theme::{
 };
 
 /// 1.0 `.tab-close`: 16x16 transparent button, 10px muted glyph, rounded hover fill.
+const TAB_ARROW_WIDTH: f32 = 24.0;
+const TAB_SCROLL_STEP: f32 = 220.0;
+
+/// Arrow buttons at both ends of the tab strip for scrolling hidden tabs into view.
+fn terminal_tab_arrow_button(
+    ui: &mut egui::Ui,
+    glyph: &str,
+    enabled: bool,
+    tip: &str,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(
+        egui::vec2(TAB_ARROW_WIDTH, TAB_BAR_HEIGHT),
+        egui::Sense::click(),
+    );
+    let hovered = enabled && response.hovered();
+    if hovered {
+        ui.painter().rect_filled(
+            rect.shrink2(egui::vec2(2.0, 3.0)),
+            egui::CornerRadius::same(3),
+            ui.visuals().widgets.hovered.weak_bg_fill,
+        );
+    }
+    let visuals = ui.visuals();
+    let color = if !enabled {
+        visuals.weak_text_color().linear_multiply(0.55)
+    } else if hovered {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color()
+    };
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        egui::FontId::proportional(16.0),
+        color,
+    );
+    let response = response.on_hover_text(tip);
+    if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+    } else {
+        false
+    }
+}
+
 fn terminal_tab_close_button(ui: &mut egui::Ui, tip: &str) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
@@ -51,6 +96,18 @@ impl XtShellApp {
         let ctx = ui.ctx().clone();
         let mut focus_terminal = self.focus_terminal;
         self.focus_terminal = false;
+        let tab_count = self.tabs.len();
+        let active_tab_index = if tab_count == 0 {
+            0
+        } else {
+            self.active.min(tab_count - 1)
+        };
+        let reveal_active = self.tab_scroll_last_active != active_tab_index
+            || self.tab_scroll_last_count != tab_count;
+        self.tab_scroll_last_active = active_tab_index;
+        self.tab_scroll_last_count = tab_count;
+        let mut tab_scroll_x = self.tab_scroll_x;
+        let mut tab_scroll_max_x = self.tab_scroll_max_x;
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
@@ -74,6 +131,27 @@ impl XtShellApp {
                 egui::vec2(ui.available_width(), TAB_BAR_HEIGHT),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
+                    let viewport_width = (ui.available_width() - TAB_ARROW_WIDTH * 2.0).max(40.0);
+                    if terminal_tab_arrow_button(
+                        ui,
+                        "‹",
+                        tab_scroll_x > 0.5,
+                        tr("向左滚动标签页"),
+                    ) {
+                        tab_scroll_x = (tab_scroll_x - TAB_SCROLL_STEP).max(0.0);
+                    }
+                    let mut active_tab_rect: Option<egui::Rect> = None;
+                    let scroll_output = egui::ScrollArea::horizontal()
+                        .id_salt("poc-terminal-tab-scroll")
+                        .auto_shrink([false, false])
+                        .scroll_bar_visibility(
+                            egui::scroll_area::ScrollBarVisibility::AlwaysHidden,
+                        )
+                        .max_width(viewport_width)
+                        .max_height(TAB_BAR_HEIGHT)
+                        .horizontal_scroll_offset(tab_scroll_x)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
                     for (index, tab) in self.tabs.iter().enumerate() {
                         let (state_icon, state_color) = if tab.closed {
                             ("✗", egui::Color32::from_rgb(220, 90, 90))
@@ -91,7 +169,7 @@ impl XtShellApp {
                             } else {
                                 egui::Color32::TRANSPARENT
                             });
-                        frame.show(ui, |ui| {
+                        let group = frame.show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 let state_response = ui.add(
@@ -129,7 +207,34 @@ impl XtShellApp {
                                 }
                             });
                         });
+                        if active {
+                            active_tab_rect = Some(group.response.rect);
+                        }
                         ui.separator();
+                    }
+                            });
+                        });
+                    tab_scroll_max_x =
+                        (scroll_output.content_size.x - scroll_output.inner_rect.width()).max(0.0);
+                    if reveal_active {
+                        if let Some(rect) = active_tab_rect {
+                            let view = scroll_output.inner_rect;
+                            if rect.left() < view.left() {
+                                tab_scroll_x =
+                                    (tab_scroll_x - (view.left() - rect.left())).max(0.0);
+                            } else if rect.right() > view.right() {
+                                tab_scroll_x += rect.right() - view.right();
+                            }
+                        }
+                    }
+                    tab_scroll_x = tab_scroll_x.clamp(0.0, tab_scroll_max_x);
+                    if terminal_tab_arrow_button(
+                        ui,
+                        "›",
+                        tab_scroll_x + 0.5 < tab_scroll_max_x,
+                        tr("向右滚动标签页"),
+                    ) {
+                        tab_scroll_x = (tab_scroll_x + TAB_SCROLL_STEP).min(tab_scroll_max_x);
                     }
                 },
             );
@@ -180,6 +285,8 @@ impl XtShellApp {
                 tab.resize_if_needed(req_tx);
             }
         });
+        self.tab_scroll_x = tab_scroll_x;
+        self.tab_scroll_max_x = tab_scroll_max_x;
         if let Some(index) = select_tab {
             self.active = index;
             self.focus_terminal = true;
