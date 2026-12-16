@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Arc;
@@ -5,8 +6,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use xtshell_core::events::{AuthFailedEvent, EventSink};
 use xtshell_core::profile::{
-    PortForward, ProfileSessionView, ProfileStore, ProfilesTree, SaveProfileRequest,
-    SharedProfiles, Socks5Config, TerminalAppearance,
+    PortForward, ProfileFolder, ProfileSessionView, ProfileStore, ProfilesTree,
+    SaveProfileRequest, SharedProfiles, Socks5Config, TerminalAppearance,
 };
 use xtshell_core::protocol::ssh::HostKeyPrompt;
 use xtshell_core::runtime::CoreRuntime;
@@ -29,7 +30,9 @@ pub struct PocApp {
     next_ui_id: u64,
     local_count: u32,
     status: String,
-    profile_dialog: Option<ProfileDialog>,
+    sidebar_tab: SidebarTab,
+    expanded_folders: HashSet<String>,
+    sidebar_edit: Option<SidebarEdit>,
     profile_form: Option<ProfileForm>,
     auth_retry: Option<AuthRetry>,
     hostkey_prompts: Vec<HostKeyPrompt>,
@@ -204,8 +207,29 @@ impl EventSink for EguiEventSink {
     }
 }
 
-struct ProfileDialog {
-    tree: ProfilesTree,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SidebarTab {
+    Sessions,
+    Sftp,
+}
+
+struct SidebarEdit {
+    folder: bool,
+    id: String,
+    value: String,
+    focus_pending: bool,
+}
+
+enum ProfileTreeAction {
+    Launch { id: String, name: String },
+    Edit(ProfileSessionView),
+    NewConnection { folder: Option<String> },
+    NewFolder { parent: Option<String> },
+    ToggleFolder(String),
+    StartRename { folder: bool, id: String, value: String },
+    CommitRename { folder: bool, id: String, value: String },
+    DeleteFolder(String),
+    DeleteProfile(String),
 }
 
 struct AuthRetry {
@@ -733,6 +757,7 @@ enum ZmodemUiAction {
 
 struct Tab {
     session_id: String,
+    protocol: String,
     title: String,
     backend: TerminalBackend,
     input_rx: Receiver<Vec<u8>>,
@@ -855,7 +880,9 @@ impl PocApp {
             next_ui_id: 0,
             local_count: 0,
             status: String::new(),
-            profile_dialog: None,
+            sidebar_tab: SidebarTab::Sessions,
+            expanded_folders: HashSet::new(),
+            sidebar_edit: None,
             profile_form: None,
             auth_retry: None,
             hostkey_prompts: Vec::new(),
@@ -895,7 +922,13 @@ impl PocApp {
         app
     }
 
-    fn push_tab(&mut self, ctx: &egui::Context, session_id: String, title: String) {
+    fn push_tab(
+        &mut self,
+        ctx: &egui::Context,
+        session_id: String,
+        title: String,
+        protocol: &str,
+    ) {
         let ui_id = self.next_ui_id;
         self.next_ui_id += 1;
         let (term_input_tx, term_input_rx) = mpsc::channel::<Vec<u8>>();
@@ -903,6 +936,7 @@ impl PocApp {
         let backend = TerminalBackend::new(ui_id, ctx.clone(), term_input_tx, event_tx);
         self.tabs.push(Tab {
             session_id,
+            protocol: protocol.to_string(),
             title,
             backend,
             input_rx: term_input_rx,
@@ -928,7 +962,7 @@ impl PocApp {
             config,
         ));
         log::info!("created local session {session_id}");
-        self.push_tab(ctx, session_id, title);
+        self.push_tab(ctx, session_id, title, "local");
         self.status.clear();
     }
 
@@ -1008,11 +1042,12 @@ impl PocApp {
             config,
         ));
         log::info!("created {} session {session_id}", req.protocol);
-        self.push_tab(ctx, session_id, title);
+        self.push_tab(ctx, session_id, title, &req.protocol);
         self.status.clear();
     }
 
     fn add_profile_tab(&mut self, ctx: &egui::Context, profile_id: String, title: String) {
+        let protocol = self.profile_protocol_by_id(&profile_id);
         let result = self.rt.block_on(xtshell_core::connector::launch_from_profile(
             self.core.clone(),
             self.profiles.clone(),
@@ -1025,7 +1060,7 @@ impl PocApp {
         match result {
             Ok(session_id) => {
                 log::info!("launched profile session {session_id} ({title})");
-                self.push_tab(ctx, session_id, title);
+                self.push_tab(ctx, session_id, title, &protocol);
                 self.status.clear();
             }
             Err(err) => {
@@ -1035,9 +1070,17 @@ impl PocApp {
         }
     }
 
-    fn open_profile_dialog(&mut self) {
-        let tree = self.rt.block_on(async { self.profiles.lock().await.tree() });
-        self.profile_dialog = Some(ProfileDialog { tree });
+    fn profile_protocol_by_id(&self, id: &str) -> String {
+        let profiles = self.profiles.clone();
+        let wanted = id.to_string();
+        self.rt.block_on(async move {
+            let tree = profiles.lock().await.tree();
+            tree.sessions
+                .into_iter()
+                .find(|p| p.id == wanted)
+                .map(|p| p.protocol)
+                .unwrap_or_default()
+        })
     }
 
     fn profile_name_by_id(&self, id: &str) -> String {
@@ -1065,6 +1108,7 @@ impl PocApp {
             }
         };
         let profiles = self.profiles.clone();
+        let folder = req.folder.clone();
         let result = self.rt.block_on(async move {
             profiles.lock().await.upsert_session(req)
         });
@@ -1073,7 +1117,9 @@ impl PocApp {
                 log::info!("profile saved: {id}");
                 self.status = format!("档案已保存: {id}");
                 self.profile_form = None;
-                self.open_profile_dialog();
+                if let Some(folder) = folder {
+                    self.expanded_folders.insert(folder);
+                }
             }
             Err(err) => {
                 let mut form = form;
@@ -1092,11 +1138,110 @@ impl PocApp {
         match result {
             Ok(()) => {
                 self.status = "档案已删除".to_string();
-                self.open_profile_dialog();
             }
             Err(err) => {
                 self.status = format!("删除档案失败: {err}");
             }
+        }
+    }
+
+    fn handle_profile_action(&mut self, ctx: &egui::Context, action: ProfileTreeAction) {
+        match action {
+            ProfileTreeAction::Launch { id, name } => self.add_profile_tab(ctx, id, name),
+            ProfileTreeAction::Edit(profile) => {
+                self.profile_form = Some(ProfileForm::from_view(&profile));
+            }
+            ProfileTreeAction::NewConnection { folder } => {
+                let mut form = ProfileForm::new_connect();
+                form.folder = folder;
+                self.profile_form = Some(form);
+            }
+            ProfileTreeAction::NewFolder { parent } => {
+                let profiles = self.profiles.clone();
+                let parent_for_expand = parent.clone();
+                match self.rt.block_on(async move {
+                    profiles.lock().await.create_folder("新建目录", parent)
+                }) {
+                    Ok(id) => {
+                        log::info!("folder created: {id}");
+                        if let Some(parent) = parent_for_expand {
+                            self.expanded_folders.insert(parent);
+                        }
+                        self.status.clear();
+                    }
+                    Err(err) => self.status = format!("新建目录失败: {err}"),
+                }
+            }
+            ProfileTreeAction::ToggleFolder(id) => {
+                if !self.expanded_folders.remove(&id) {
+                    self.expanded_folders.insert(id);
+                }
+            }
+            ProfileTreeAction::StartRename { folder, id, value } => {
+                self.sidebar_edit = Some(SidebarEdit {
+                    folder,
+                    id,
+                    value,
+                    focus_pending: true,
+                });
+            }
+            ProfileTreeAction::CommitRename { folder, id, value } => {
+                let value = value.trim().to_string();
+                if value.is_empty() {
+                    return;
+                }
+                if folder {
+                    let profiles = self.profiles.clone();
+                    let id_for_task = id.clone();
+                    let value_for_task = value.clone();
+                    match self.rt.block_on(async move {
+                        profiles
+                            .lock()
+                            .await
+                            .rename_folder(&id_for_task, &value_for_task)
+                    }) {
+                        Ok(()) => self.status.clear(),
+                        Err(err) => self.status = format!("重命名目录失败: {err}"),
+                    }
+                } else {
+                    let profiles = self.profiles.clone();
+                    let id_for_task = id.clone();
+                    let value_for_task = value.clone();
+                    let result: Result<(), String> = self.rt.block_on(async move {
+                        let mut store = profiles.lock().await;
+                        let tree = store.tree();
+                        let Some(view) = tree
+                            .sessions
+                            .into_iter()
+                            .find(|profile| profile.id == id_for_task)
+                        else {
+                            return Err("档案不存在".to_string());
+                        };
+                        let form = ProfileForm::from_view(&view);
+                        let mut req = form.to_request()?;
+                        req.name = value_for_task;
+                        store
+                            .upsert_session(req)
+                            .map(|_| ())
+                            .map_err(|err| err.to_string())
+                    });
+                    match result {
+                        Ok(()) => self.status.clear(),
+                        Err(err) => self.status = format!("重命名档案失败: {err}"),
+                    }
+                }
+            }
+            ProfileTreeAction::DeleteFolder(id) => {
+                let profiles = self.profiles.clone();
+                match self
+                    .rt
+                    .block_on(async move { profiles.lock().await.delete_folder(&id) })
+                {
+                    Ok(()) => self.status.clear(),
+                    Err(err) => self.status = format!("删除目录失败: {err}"),
+                }
+            }
+            ProfileTreeAction::DeleteProfile(id) => self.delete_profile_by_id(id),
         }
     }
 
@@ -1694,7 +1839,6 @@ impl eframe::App for PocApp {
         let mut add_local = false;
         let mut close_active = false;
         let mut open_new = false;
-        let mut open_profiles = false;
         let mut open_sftp = false;
         let mut select_tab: Option<usize> = None;
 
@@ -1710,9 +1854,6 @@ impl eframe::App for PocApp {
                 }
                 if ui.button("新建…").clicked() {
                     open_new = true;
-                }
-                if ui.button("档案…").clicked() {
-                    open_profiles = true;
                 }
                 if ui.button("SFTP…").clicked() {
                     open_sftp = true;
@@ -1747,157 +1888,147 @@ impl eframe::App for PocApp {
         if open_new {
             self.profile_form = Some(ProfileForm::new_connect());
         }
-        if open_profiles {
-            self.open_profile_dialog();
-        }
-        if open_sftp {
-            self.open_sftp();
-        }
         if close_active {
             self.close_active_tab();
         }
+        if open_sftp {
+            let active_protocol = self
+                .tabs
+                .get(self.active)
+                .map(|tab| tab.protocol.clone())
+                .unwrap_or_default();
+            if active_protocol == "ssh" {
+                self.sidebar_tab = SidebarTab::Sftp;
+                let active_sid = self.tabs.get(self.active).map(|tab| tab.session_id.clone());
+                let needs_open = match (&self.sftp, active_sid) {
+                    (Some(panel), Some(sid)) => panel.session_id != sid,
+                    _ => true,
+                };
+                if needs_open {
+                    self.open_sftp();
+                }
+            } else {
+                self.status = "当前会话不支持 SFTP（仅 SSH）".to_string();
+            }
+        }
 
+        let tree = self
+            .rt
+            .block_on(async { self.profiles.lock().await.tree() });
+        let active_protocol = self
+            .tabs
+            .get(self.active)
+            .map(|tab| tab.protocol.clone())
+            .unwrap_or_default();
+        let mut profile_action: Option<ProfileTreeAction> = None;
         let mut sftp_action: Option<SftpAction> = None;
         let mut sftp_input_request: Option<SftpInputDialog> = None;
-        macro_rules! sftp_dir_menu {
-            ($ui:expr, $action:ident, $request:ident) => {{
-                let ui = $ui;
-                if ui.button("上传文件…").clicked() {
-                    if let Some(local) = rfd::FileDialog::new().pick_file() {
-                        $action = Some(SftpAction::Upload {
-                            local: local.to_string_lossy().into_owned(),
-                            overwrite: true,
-                        });
-                    }
-                    ui.close();
-                }
-                if ui.button("新建目录").clicked() {
-                    $request = Some(SftpInputDialog {
-                        title: "新建目录".to_string(),
-                        message: "目录名：".to_string(),
-                        value: String::new(),
-                        kind: SftpInputKind::Mkdir,
-                        error: String::new(),
-                        focus_pending: true,
-                    });
-                    ui.close();
-                }
-            }};
+        let mut sidebar_edit = self.sidebar_edit.take();
+        let mut expanded = std::mem::take(&mut self.expanded_folders);
+        let mut sidebar_tab = self.sidebar_tab;
+        if active_protocol != "ssh" && sidebar_tab == SidebarTab::Sftp {
+            sidebar_tab = SidebarTab::Sessions;
         }
-        if let Some(panel) = self.sftp.as_mut() {
-            egui::Panel::right("poc-sftp")
-                .resizable(true)
-                .default_size(360.0)
-                .show(ui, |ui| {
-                    ui.heading("SFTP");
-                    let path_label = format!("\u{200E}{}", panel.path);
-                    let path_response = ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(path_label)
-                                .color(ui.visuals().weak_text_color()),
-                        )
-                        .sense(egui::Sense::click())
-                        .truncate(),
-                    );
-                    path_response.context_menu(|ui| {
-                        sftp_dir_menu!(ui, sftp_action, sftp_input_request);
+        egui::Panel::left("poc-sidebar")
+            .resizable(true)
+            .default_size(240.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(sidebar_tab == SidebarTab::Sessions, "会话")
+                        .clicked()
+                    {
+                        sidebar_tab = SidebarTab::Sessions;
+                    }
+                    ui.add_enabled_ui(active_protocol == "ssh", |ui| {
+                        if ui
+                            .selectable_label(sidebar_tab == SidebarTab::Sftp, "SFTP")
+                            .clicked()
+                        {
+                            sidebar_tab = SidebarTab::Sftp;
+                        }
                     });
-                    if !panel.status.is_empty() {
-                        ui.colored_label(egui::Color32::from_rgb(255, 170, 80), &panel.status);
-                    }
-                    if !panel.progress.is_empty() {
-                        ui.label(&panel.progress);
-                    }
-                    ui.separator();
-                    egui::ScrollArea::vertical()
-                        .id_salt("poc-sftp-list")
-                        .max_height(300.0)
-                        .show(ui, |ui| {
-                            let path = panel.path.clone();
-                            if path != "/" {
-                                let parent = ui.selectable_label(false, "📁 ..");
-                                if parent.double_clicked() {
-                                    sftp_action = Some(SftpAction::Up);
-                                }
-                            }
-                            for entry in &panel.entries {
-                                let remote = remote_join(&path, &entry.name);
-                                let icon = if entry.is_dir { "📁" } else { "📄" };
-                                ui.horizontal(|ui| {
-                                    let name_response = ui.selectable_label(
+                });
+                ui.separator();
+                match sidebar_tab {
+                    SidebarTab::Sessions => {
+                        egui::ScrollArea::vertical()
+                            .id_salt("poc-profile-tree")
+                            .show(ui, |ui| {
+                                let has_nodes =
+                                    !tree.folders.is_empty() || !tree.sessions.is_empty();
+                                if !has_nodes {
+                                    let hint = ui.selectable_label(
                                         false,
-                                        format!("{icon} {}", entry.name),
+                                        "右键新建目录，或在新建会话时选择保存",
                                     );
-                                    if name_response.double_clicked() && entry.is_dir {
-                                        sftp_action =
-                                            Some(SftpAction::OpenDir(remote.clone()));
-                                    }
-                                    name_response.context_menu(|ui| {
-                                        if !entry.is_dir && ui.button("下载").clicked() {
-                                            if let Some(local) = rfd::FileDialog::new()
-                                                .set_file_name(&entry.name)
-                                                .save_file()
-                                            {
-                                                sftp_action = Some(SftpAction::Download {
-                                                    remote: remote.clone(),
-                                                    local: local.to_string_lossy().into_owned(),
-                                                });
-                                            }
+                                    hint.context_menu(|ui| {
+                                        if ui.button("新建连接").clicked() {
+                                            profile_action = Some(
+                                                ProfileTreeAction::NewConnection { folder: None },
+                                            );
                                             ui.close();
                                         }
-                                        if ui.button("重命名").clicked() {
-                                            sftp_input_request = Some(SftpInputDialog {
-                                                title: "重命名".to_string(),
-                                                message: "新名称：".to_string(),
-                                                value: entry.name.clone(),
-                                                kind: SftpInputKind::Rename {
-                                                    remote: remote.clone(),
-                                                },
-                                                error: String::new(),
-                                                focus_pending: true,
-                                            });
-                                            ui.close();
-                                        }
-                                        if ui.button("删除").clicked() {
-                                            sftp_action = Some(SftpAction::Remove {
-                                                remote: remote.clone(),
-                                                is_dir: entry.is_dir,
-                                            });
+                                        if ui.button("新建目录").clicked() {
+                                            profile_action = Some(
+                                                ProfileTreeAction::NewFolder { parent: None },
+                                            );
                                             ui.close();
                                         }
                                     });
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            let size = if entry.is_dir {
-                                                String::new()
-                                            } else {
-                                                format_size(entry.size)
-                                            };
-                                            let size_response = ui.add(
-                                                egui::Label::new(size)
-                                                    .sense(egui::Sense::click()),
-                                            );
-                                            size_response.context_menu(|ui| {
-                                                sftp_dir_menu!(
-                                                    ui,
-                                                    sftp_action,
-                                                    sftp_input_request
-                                                );
-                                            });
-                                        },
+                                } else {
+                                    show_profile_tree_ui(
+                                        ui,
+                                        &tree,
+                                        None,
+                                        0,
+                                        &mut expanded,
+                                        &mut sidebar_edit,
+                                        &mut profile_action,
                                     );
+                                }
+                                let blank = ui.allocate_response(
+                                    egui::vec2(ui.available_width(), 48.0),
+                                    egui::Sense::click(),
+                                );
+                                blank.context_menu(|ui| {
+                                    if ui.button("新建连接").clicked() {
+                                        profile_action = Some(
+                                            ProfileTreeAction::NewConnection { folder: None },
+                                        );
+                                        ui.close();
+                                    }
+                                    if ui.button("新建目录").clicked() {
+                                        profile_action = Some(
+                                            ProfileTreeAction::NewFolder { parent: None },
+                                        );
+                                        ui.close();
+                                    }
                                 });
-                            }
-                            if panel.entries.is_empty() {
-                                ui.label("空目录");
-                            }
-                        });
-                    ui.separator();
-                    if ui.button("关闭 SFTP").clicked() {
-                        sftp_action = Some(SftpAction::Close);
+                            });
                     }
-                });
+                    SidebarTab::Sftp => {
+                        if active_protocol != "ssh" {
+                            ui.label("当前会话不支持 SFTP（仅 SSH）");
+                        } else if let Some(panel) = self.sftp.as_mut() {
+                            let (action, input) = show_sftp_panel_ui(ui, panel);
+                            if action.is_some() {
+                                sftp_action = action;
+                            }
+                            if input.is_some() {
+                                sftp_input_request = input;
+                            }
+                        } else {
+                            ui.label("点击工具栏「SFTP」按钮连接");
+                        }
+                    }
+                }
+            });
+        self.sidebar_edit = sidebar_edit;
+        self.expanded_folders = expanded;
+        self.sidebar_tab = sidebar_tab;
+
+        if let Some(panel) = self.sftp.as_mut() {
             if let Some(dialog) = sftp_input_request.take() {
                 panel.input_dialog = Some(dialog);
             }
@@ -1967,13 +2098,16 @@ impl eframe::App for PocApp {
         if let Some(action) = sftp_action {
             self.handle_sftp_action(action);
         }
+        if let Some(action) = profile_action {
+            self.handle_profile_action(&ctx, action);
+        }
 
         let mut focus_terminal = self.focus_terminal;
         self.focus_terminal = false;
         egui::CentralPanel::default().show(ui, |ui| {
             if self.tabs.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("没有会话，点击上方“+ 本地 Shell”“新建…”或“档案…”");
+                    ui.label("没有会话，点击上方“+ 本地 Shell”或“新建…”");
                 });
                 return;
             }
@@ -2030,60 +2164,6 @@ impl eframe::App for PocApp {
                 let resolved = self.core.host_key_gate.resolve(&prompt.session_id, accept);
                 log::info!("host key decision accept={accept} resolved={resolved}");
                 self.hostkey_prompts.remove(0);
-            }
-        }
-
-        if let Some(dialog) = self.profile_dialog.take() {
-            let mut open = true;
-            let mut launch: Option<(String, String)> = None;
-            let mut edit: Option<ProfileSessionView> = None;
-            let mut delete: Option<String> = None;
-            let mut new_profile = false;
-            egui::Window::new("会话档案")
-                .collapsible(false)
-                .resizable(true)
-                .open(&mut open)
-                .show(&ctx, |ui| {
-                    if ui.button("新建档案…").clicked() {
-                        new_profile = true;
-                    }
-                    if dialog.tree.sessions.is_empty() {
-                        ui.label("没有已保存的档案");
-                    }
-                    for profile in &dialog.tree.sessions {
-                        let response = ui.selectable_label(
-                            false,
-                            format!("{} [{}]", profile.name, profile.protocol),
-                        );
-                        if response.double_clicked() {
-                            launch = Some((profile.id.clone(), profile.name.clone()));
-                        }
-                        response.context_menu(|ui| {
-                            if ui.button("连接").clicked() {
-                                launch = Some((profile.id.clone(), profile.name.clone()));
-                                ui.close();
-                            }
-                            if ui.button("编辑").clicked() {
-                                edit = Some(profile.clone());
-                                ui.close();
-                            }
-                            if ui.button("删除").clicked() {
-                                delete = Some(profile.id.clone());
-                                ui.close();
-                            }
-                        });
-                    }
-                });
-            if new_profile {
-                self.profile_form = Some(ProfileForm::new());
-            } else if let Some(profile) = edit {
-                self.profile_form = Some(ProfileForm::from_view(&profile));
-            } else if let Some(id) = delete {
-                self.delete_profile_by_id(id);
-            } else if let Some((id, name)) = launch {
-                self.add_profile_tab(&ctx, id, name);
-            } else if open {
-                self.profile_dialog = Some(dialog);
             }
         }
 
@@ -2659,7 +2739,7 @@ impl eframe::App for PocApp {
                     match result {
                         Ok(session_id) => {
                             let title = format!("SSH 档案 {}", retry.name);
-                            self.push_tab(&ctx, session_id, title);
+                            self.push_tab(&ctx, session_id, title, "ssh");
                             self.status.clear();
                         }
                         Err(err) => {
@@ -2788,6 +2868,354 @@ impl eframe::App for PocApp {
             }
         }
     }
+}
+
+fn show_sidebar_edit(
+    ui: &mut egui::Ui,
+    sidebar_edit: &mut Option<SidebarEdit>,
+    folder: bool,
+    id: &str,
+    action: &mut Option<ProfileTreeAction>,
+) {
+    let mut commit: Option<String> = None;
+    let mut cancel = false;
+    if let Some(edit) = sidebar_edit.as_mut() {
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut edit.value).desired_width(120.0),
+        );
+        if edit.focus_pending {
+            response.request_focus();
+            edit.focus_pending = false;
+        }
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        if escape {
+            cancel = true;
+        } else if enter || response.lost_focus() {
+            let value = edit.value.trim().to_string();
+            if value.is_empty() {
+                cancel = true;
+            } else {
+                commit = Some(value);
+            }
+        }
+    }
+    if let Some(value) = commit {
+        *action = Some(ProfileTreeAction::CommitRename {
+            folder,
+            id: id.to_string(),
+            value,
+        });
+        *sidebar_edit = None;
+    } else if cancel {
+        *sidebar_edit = None;
+    }
+}
+
+fn show_profile_tree_ui(
+    ui: &mut egui::Ui,
+    tree: &ProfilesTree,
+    parent: Option<&str>,
+    depth: usize,
+    expanded: &mut HashSet<String>,
+    sidebar_edit: &mut Option<SidebarEdit>,
+    action: &mut Option<ProfileTreeAction>,
+) {
+    let mut folders: Vec<&ProfileFolder> = tree
+        .folders
+        .iter()
+        .filter(|folder| folder.parent.as_deref() == parent)
+        .collect();
+    folders.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    let mut sessions: Vec<&ProfileSessionView> = tree
+        .sessions
+        .iter()
+        .filter(|profile| profile.folder.as_deref() == parent)
+        .collect();
+    sessions.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+
+    for folder in folders {
+        let is_expanded = expanded.contains(&folder.id);
+        ui.horizontal(|ui| {
+            ui.add_space(8.0 + depth as f32 * 14.0);
+            let caret = if is_expanded { "▾" } else { "▸" };
+            if ui
+                .add(egui::Label::new(caret).sense(egui::Sense::click()))
+                .clicked()
+            {
+                *action = Some(ProfileTreeAction::ToggleFolder(folder.id.clone()));
+            }
+            let editing = sidebar_edit
+                .as_ref()
+                .map(|edit| edit.folder && edit.id == folder.id)
+                .unwrap_or(false);
+            if editing {
+                show_sidebar_edit(ui, sidebar_edit, true, &folder.id, action);
+            } else {
+                let name_response = ui.selectable_label(false, format!("📁 {}", folder.name));
+                if name_response.double_clicked() {
+                    *action = Some(ProfileTreeAction::StartRename {
+                        folder: true,
+                        id: folder.id.clone(),
+                        value: folder.name.clone(),
+                    });
+                }
+                name_response.context_menu(|ui| {
+                    if ui.button("新建连接").clicked() {
+                        *action = Some(ProfileTreeAction::NewConnection {
+                            folder: Some(folder.id.clone()),
+                        });
+                        ui.close();
+                    }
+                    if ui.button("新建目录").clicked() {
+                        *action = Some(ProfileTreeAction::NewFolder {
+                            parent: Some(folder.id.clone()),
+                        });
+                        ui.close();
+                    }
+                    if ui.button("重命名").clicked() {
+                        *action = Some(ProfileTreeAction::StartRename {
+                            folder: true,
+                            id: folder.id.clone(),
+                            value: folder.name.clone(),
+                        });
+                        ui.close();
+                    }
+                    if ui.button("删除").clicked() {
+                        *action = Some(ProfileTreeAction::DeleteFolder(folder.id.clone()));
+                        ui.close();
+                    }
+                });
+                let child_count = tree
+                    .folders
+                    .iter()
+                    .filter(|child| child.parent.as_deref() == Some(folder.id.as_str()))
+                    .count()
+                    + tree
+                        .sessions
+                        .iter()
+                        .filter(|profile| {
+                            profile.folder.as_deref() == Some(folder.id.as_str())
+                        })
+                        .count();
+                if child_count > 0 {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(child_count.to_string()).weak().small(),
+                        ),
+                    );
+                }
+            }
+        });
+        if is_expanded {
+            show_profile_tree_ui(
+                ui,
+                tree,
+                Some(folder.id.as_str()),
+                depth + 1,
+                expanded,
+                sidebar_edit,
+                action,
+            );
+        }
+    }
+
+    for profile in sessions {
+        ui.horizontal(|ui| {
+            ui.add_space(8.0 + depth as f32 * 14.0 + 14.0);
+            let tag = match profile.protocol.as_str() {
+                "ssh" => "SSH",
+                "telnet" => "TEL",
+                "serial" => "SER",
+                "local" => "LOC",
+                _ => "?",
+            };
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(tag)
+                        .small()
+                        .strong()
+                        .color(ui.visuals().hyperlink_color),
+                ),
+            );
+            let editing = sidebar_edit
+                .as_ref()
+                .map(|edit| !edit.folder && edit.id == profile.id)
+                .unwrap_or(false);
+            if editing {
+                show_sidebar_edit(ui, sidebar_edit, false, &profile.id, action);
+            } else {
+                let name_response = ui.selectable_label(false, profile.name.as_str());
+                if name_response.double_clicked() {
+                    *action = Some(ProfileTreeAction::Launch {
+                        id: profile.id.clone(),
+                        name: profile.name.clone(),
+                    });
+                }
+                name_response.context_menu(|ui| {
+                    if ui.button("连接").clicked() {
+                        *action = Some(ProfileTreeAction::Launch {
+                            id: profile.id.clone(),
+                            name: profile.name.clone(),
+                        });
+                        ui.close();
+                    }
+                    if ui.button("编辑").clicked() {
+                        *action = Some(ProfileTreeAction::Edit(profile.clone()));
+                        ui.close();
+                    }
+                    if ui.button("重命名").clicked() {
+                        *action = Some(ProfileTreeAction::StartRename {
+                            folder: false,
+                            id: profile.id.clone(),
+                            value: profile.name.clone(),
+                        });
+                        ui.close();
+                    }
+                    if ui.button("删除").clicked() {
+                        *action =
+                            Some(ProfileTreeAction::DeleteProfile(profile.id.clone()));
+                        ui.close();
+                    }
+                });
+            }
+        });
+    }
+}
+
+fn show_sftp_panel_ui(
+    ui: &mut egui::Ui,
+    panel: &mut SftpPanel,
+) -> (Option<SftpAction>, Option<SftpInputDialog>) {
+    let mut sftp_action: Option<SftpAction> = None;
+    let mut sftp_input_request: Option<SftpInputDialog> = None;
+    macro_rules! sftp_dir_menu {
+        ($ui:expr, $action:ident, $request:ident) => {{
+            let ui = $ui;
+            if ui.button("上传文件…").clicked() {
+                if let Some(local) = rfd::FileDialog::new().pick_file() {
+                    $action = Some(SftpAction::Upload {
+                        local: local.to_string_lossy().into_owned(),
+                        overwrite: true,
+                    });
+                }
+                ui.close();
+            }
+            if ui.button("新建目录").clicked() {
+                $request = Some(SftpInputDialog {
+                    title: "新建目录".to_string(),
+                    message: "目录名：".to_string(),
+                    value: String::new(),
+                    kind: SftpInputKind::Mkdir,
+                    error: String::new(),
+                    focus_pending: true,
+                });
+                ui.close();
+            }
+        }};
+    }
+    ui.horizontal(|ui| {
+        ui.strong("SFTP");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("关闭 SFTP").clicked() {
+                sftp_action = Some(SftpAction::Close);
+            }
+        });
+    });
+    let path_label = format!("\u{200E}{}", panel.path);
+    let path_response = ui.add(
+        egui::Label::new(
+            egui::RichText::new(path_label).color(ui.visuals().weak_text_color()),
+        )
+        .sense(egui::Sense::click())
+        .truncate(),
+    );
+    path_response.context_menu(|ui| {
+        sftp_dir_menu!(ui, sftp_action, sftp_input_request);
+    });
+    if !panel.status.is_empty() {
+        ui.colored_label(egui::Color32::from_rgb(255, 170, 80), &panel.status);
+    }
+    if !panel.progress.is_empty() {
+        ui.label(&panel.progress);
+    }
+    ui.separator();
+    egui::ScrollArea::vertical()
+        .id_salt("poc-sftp-list")
+        .max_height(300.0)
+        .show(ui, |ui| {
+            let path = panel.path.clone();
+            if path != "/" {
+                let parent = ui.selectable_label(false, "📁 ..");
+                if parent.double_clicked() {
+                    sftp_action = Some(SftpAction::Up);
+                }
+            }
+            for entry in &panel.entries {
+                let remote = remote_join(&path, &entry.name);
+                let icon = if entry.is_dir { "📁" } else { "📄" };
+                ui.horizontal(|ui| {
+                    let name_response =
+                        ui.selectable_label(false, format!("{icon} {}", entry.name));
+                    if name_response.double_clicked() && entry.is_dir {
+                        sftp_action = Some(SftpAction::OpenDir(remote.clone()));
+                    }
+                    name_response.context_menu(|ui| {
+                        if !entry.is_dir && ui.button("下载").clicked() {
+                            if let Some(local) = rfd::FileDialog::new()
+                                .set_file_name(&entry.name)
+                                .save_file()
+                            {
+                                sftp_action = Some(SftpAction::Download {
+                                    remote: remote.clone(),
+                                    local: local.to_string_lossy().into_owned(),
+                                });
+                            }
+                            ui.close();
+                        }
+                        if ui.button("重命名").clicked() {
+                            sftp_input_request = Some(SftpInputDialog {
+                                title: "重命名".to_string(),
+                                message: "新名称：".to_string(),
+                                value: entry.name.clone(),
+                                kind: SftpInputKind::Rename {
+                                    remote: remote.clone(),
+                                },
+                                error: String::new(),
+                                focus_pending: true,
+                            });
+                            ui.close();
+                        }
+                        if ui.button("删除").clicked() {
+                            sftp_action = Some(SftpAction::Remove {
+                                remote: remote.clone(),
+                                is_dir: entry.is_dir,
+                            });
+                            ui.close();
+                        }
+                    });
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let size = if entry.is_dir {
+                                String::new()
+                            } else {
+                                format_size(entry.size)
+                            };
+                            let size_response =
+                                ui.add(egui::Label::new(size).sense(egui::Sense::click()));
+                            size_response.context_menu(|ui| {
+                                sftp_dir_menu!(ui, sftp_action, sftp_input_request);
+                            });
+                        },
+                    );
+                });
+            }
+            if panel.entries.is_empty() {
+                ui.label("空目录");
+            }
+        });
+    (sftp_action, sftp_input_request)
 }
 
 fn format_size(size: u64) -> String {
