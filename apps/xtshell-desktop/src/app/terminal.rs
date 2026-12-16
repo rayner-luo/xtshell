@@ -1,6 +1,7 @@
 use super::*;
 use super::theme::{
     network_state_color, network_state_label, terminal_font_family, terminal_theme_for,
+    TAB_BAR_HEIGHT,
 };
 
 impl XtShellApp {
@@ -20,25 +21,29 @@ impl XtShellApp {
                 });
                 return;
             }
-            ui.horizontal(|ui| {
-                for (index, tab) in self.tabs.iter().enumerate() {
-                    let (state_icon, state_color) = if tab.closed {
-                        ("✗", egui::Color32::from_rgb(220, 90, 90))
-                    } else if tab.connected {
-                        ("✓", egui::Color32::from_rgb(80, 170, 100))
-                    } else {
-                        ("◌", ui.visuals().weak_text_color())
-                    };
-                    ui.colored_label(state_color, state_icon);
-                    if ui.selectable_label(self.active == index, &tab.title).clicked() {
-                        select_tab = Some(index);
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), TAB_BAR_HEIGHT),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    for (index, tab) in self.tabs.iter().enumerate() {
+                        let (state_icon, state_color) = if tab.closed {
+                            ("✗", egui::Color32::from_rgb(220, 90, 90))
+                        } else if tab.connected {
+                            ("✓", egui::Color32::from_rgb(80, 170, 100))
+                        } else {
+                            ("◌", ui.visuals().weak_text_color())
+                        };
+                        ui.colored_label(state_color, state_icon);
+                        if ui.selectable_label(self.active == index, &tab.title).clicked() {
+                            select_tab = Some(index);
+                        }
+                        if ui.small_button("✕").on_hover_text("关闭").clicked() {
+                            close_tab = Some(index);
+                        }
+                        ui.separator();
                     }
-                    if ui.small_button("✕").on_hover_text("关闭").clicked() {
-                        close_tab = Some(index);
-                    }
-                    ui.separator();
-                }
-            });
+                },
+            );
             ui.separator();
             let active = self.active.min(self.tabs.len() - 1);
             if let Some(tab) = self.tabs.get_mut(active) {

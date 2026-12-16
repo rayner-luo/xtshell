@@ -1,5 +1,8 @@
 use super::*;
 
+/// Shared height of the sidebar tab strip and terminal tab bar so their bottom dividers align.
+pub(super) const TAB_BAR_HEIGHT: f32 = 28.0;
+
 pub(super) fn configure_style(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         let body_size = style
