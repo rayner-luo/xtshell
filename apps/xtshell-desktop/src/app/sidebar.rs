@@ -38,27 +38,40 @@ fn sidebar_rail_tab(
     } else {
         visuals.weak_text_color()
     };
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(rect.shrink2(egui::vec2(2.0, 4.0)))
-            .layout(egui::Layout::top_down(egui::Align::Center)),
+    let painter = ui.painter();
+    let icon_galley = painter.layout_no_wrap(
+        icon.to_string(),
+        egui::FontId::proportional(15.0),
+        text_color,
     );
-    child.spacing_mut().item_spacing.y = 2.0;
-    child.add(
-        egui::Label::new(egui::RichText::new(icon).size(15.0).color(text_color))
-            .halign(egui::Align::Center),
+    let icon_center = egui::pos2(rect.center().x, rect.center().y - 20.0);
+    let icon_shape = egui::epaint::TextShape::new(
+        icon_center - icon_galley.size() * 0.5,
+        icon_galley,
+        text_color,
+    )
+    .with_angle_and_anchor(-std::f32::consts::FRAC_PI_2, egui::Align2::CENTER_CENTER);
+    painter.add(egui::Shape::Text(icon_shape));
+    let galley = painter.layout_no_wrap(
+        label.to_string(),
+        egui::FontId::proportional(12.0),
+        text_color,
     );
-    child.add(
-        egui::Label::new(egui::RichText::new(label).size(12.0).color(text_color))
-            .halign(egui::Align::Center),
-    );
+    let label_center = egui::pos2(rect.center().x, rect.center().y + 12.0);
+    let text_shape = egui::epaint::TextShape::new(
+        label_center - galley.size() * 0.5,
+        galley,
+        text_color,
+    )
+    .with_angle_and_anchor(-std::f32::consts::FRAC_PI_2, egui::Align2::CENTER_CENTER);
+    painter.add(egui::Shape::Text(text_shape));
     if enabled {
         ui.interact(
             rect,
             ui.scope_id().with(("xtshell-rail-tab", label)),
             egui::Sense::click(),
         )
-        .on_hover_text(label.replace('\n', ""))
+        .on_hover_text(label)
         .clicked()
     } else {
         false
@@ -243,7 +256,7 @@ impl XtShellApp {
                 if sidebar_rail_tab(
                     ui,
                     "👤",
-                    "会\n话",
+                    "会话",
                     sidebar_tab == SidebarTab::Sessions,
                     true,
                 ) {
@@ -254,7 +267,7 @@ impl XtShellApp {
                 if sidebar_rail_tab(
                     ui,
                     "🌐",
-                    "S\nF\nT\nP",
+                    "SFTP",
                     sidebar_tab == SidebarTab::Sftp,
                     active_protocol == "ssh",
                 ) {
