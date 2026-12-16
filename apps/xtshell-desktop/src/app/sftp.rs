@@ -1,4 +1,5 @@
 use super::*;
+use super::menu::{context_menu_row, menu_popup_style};
 
 impl XtShellApp {
     pub(super) fn open_sftp(&mut self) {
@@ -349,7 +350,8 @@ pub(super) fn show_sftp_panel_ui(
     macro_rules! sftp_dir_menu {
         ($ui:expr, $action:ident, $request:ident) => {{
             let ui = $ui;
-            if ui.button("上传文件…").clicked() {
+            menu_popup_style(ui);
+            if context_menu_row(ui, "📤", "上传文件…", false) {
                 if let Some(local) = rfd::FileDialog::new().pick_file() {
                     $action = Some(SftpAction::Upload {
                         local: local.to_string_lossy().into_owned(),
@@ -358,7 +360,7 @@ pub(super) fn show_sftp_panel_ui(
                 }
                 ui.close();
             }
-            if ui.button("新建目录").clicked() {
+            if context_menu_row(ui, "📁", "新建目录", false) {
                 $request = Some(SftpInputDialog {
                     title: "新建目录".to_string(),
                     message: "目录名：".to_string(),
@@ -402,7 +404,7 @@ pub(super) fn show_sftp_panel_ui(
             let path = panel.path.clone();
             if path != "/" {
                 let parent = ui.selectable_label(false, "📁 ..");
-                if parent.clicked() {
+                if parent.double_clicked() {
                     sftp_action = Some(SftpAction::Up);
                 }
             }
@@ -416,7 +418,8 @@ pub(super) fn show_sftp_panel_ui(
                         sftp_action = Some(SftpAction::OpenDir(remote.clone()));
                     }
                     name_response.context_menu(|ui| {
-                        if !entry.is_dir && ui.button("下载").clicked() {
+                        menu_popup_style(ui);
+                        if !entry.is_dir && context_menu_row(ui, "📥", "下载", false) {
                             if let Some(local) = rfd::FileDialog::new()
                                 .set_file_name(&entry.name)
                                 .save_file()
@@ -428,7 +431,7 @@ pub(super) fn show_sftp_panel_ui(
                             }
                             ui.close();
                         }
-                        if ui.button("重命名").clicked() {
+                        if context_menu_row(ui, "✏", "重命名", false) {
                             sftp_input_request = Some(SftpInputDialog {
                                 title: "重命名".to_string(),
                                 message: "新名称：".to_string(),
@@ -441,7 +444,7 @@ pub(super) fn show_sftp_panel_ui(
                             });
                             ui.close();
                         }
-                        if ui.button("删除").clicked() {
+                        if context_menu_row(ui, "🗑", "删除", true) {
                             sftp_action = Some(SftpAction::Remove {
                                 remote: remote.clone(),
                                 is_dir: entry.is_dir,

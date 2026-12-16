@@ -34,7 +34,7 @@ mod terminal;
 mod theme;
 mod zmodem;
 
-use theme::{app_data_dir, configure_style, decoder_for_encoding, install_fonts};
+use theme::{app_data_dir, configure_style, decoder_for_encoding, install_fonts, ToolbarIcons};
 
 #[derive(Clone)]
 struct TerminalDefaults {
@@ -194,6 +194,7 @@ pub struct XtShellApp {
     expanded_folders: HashSet<String>,
     sidebar_edit: Option<SidebarEdit>,
     defaults: TerminalDefaults,
+    toolbar_icons: ToolbarIcons,
     loaded_terminal_fonts: HashSet<String>,
     app_theme: String,
     font_dialog: Option<FontDialogState>,
@@ -1041,6 +1042,7 @@ impl XtShellApp {
                 local_shell: settings.local_shell.clone(),
                 local_shell_args: settings.local_shell_args.clone(),
             },
+            toolbar_icons: ToolbarIcons::load(&cc.egui_ctx),
             loaded_terminal_fonts,
             app_theme: settings.theme.clone(),
             font_dialog: None,

@@ -21,6 +21,7 @@ use crate::theme::TerminalTheme;
 use crate::types::Size;
 
 const EGUI_TERM_WIDGET_ID_PREFIX: &str = "egui_term::instance::";
+const TERMINAL_PADDING: f32 = 5.0;
 
 #[derive(Debug, Clone)]
 enum InputAction {
@@ -129,7 +130,7 @@ impl<'a> TerminalView<'a> {
 
     fn resize(self, layout: &Response) -> Self {
         self.backend.process_command(BackendCommand::Resize(
-            Size::from(layout.rect.size()),
+            Size::from(layout.rect.shrink(TERMINAL_PADDING).size()),
             self.font.font_measure(&layout.ctx),
         ));
 
@@ -243,8 +244,9 @@ impl<'a> TerminalView<'a> {
 
     fn show(self, state: &mut TerminalViewState, layout: &Response, painter: &Painter) {
         let content = self.backend.sync();
-        let layout_min = layout.rect.min;
-        let layout_max = layout.rect.max;
+        let panel_rect = layout.rect;
+        let content_rect = panel_rect.shrink(TERMINAL_PADDING);
+        let layout_min = content_rect.min;
         let cell_height = content.terminal_size.cell_height as f32;
         let cell_width = content.terminal_size.cell_width as f32;
         let global_bg = self.theme.get_color(Color::Named(NamedColor::Background));
@@ -263,7 +265,7 @@ impl<'a> TerminalView<'a> {
             layout.ctx.output_mut(|o| {
                 o.ime = Some(egui::output::IMEOutput {
                     purpose: egui::IMEPurpose::Terminal,
-                    rect: layout.rect,
+                    rect: content_rect,
                     cursor_rect,
                     should_interrupt_composition: false,
                 });
@@ -275,7 +277,7 @@ impl<'a> TerminalView<'a> {
         }
 
         let mut shapes = vec![Shape::Rect(RectShape::filled(
-            Rect::from_min_max(layout_min, layout_max),
+            Rect::from_min_max(panel_rect.min, panel_rect.max),
             CornerRadius::ZERO,
             global_bg,
         ))];
@@ -642,10 +644,11 @@ fn build_start_select_command(layout: &Response, cursor_position: Pos2) -> Backe
         SelectionType::Simple
     };
 
+    let content_min = layout.rect.min + Vec2::splat(TERMINAL_PADDING);
     BackendCommand::SelectStart(
         selection_type,
-        cursor_position.x - layout.rect.min.x,
-        cursor_position.y - layout.rect.min.y,
+        cursor_position.x - content_min.x,
+        cursor_position.y - content_min.y,
     )
 }
 
@@ -657,8 +660,9 @@ fn process_mouse_move(
     modifiers: &Modifiers,
 ) -> Vec<InputAction> {
     let terminal_content = backend.last_content();
-    let cursor_x = position.x - layout.rect.min.x;
-    let cursor_y = position.y - layout.rect.min.y;
+    let content_min = layout.rect.min + Vec2::splat(TERMINAL_PADDING);
+    let cursor_x = position.x - content_min.x;
+    let cursor_y = position.y - content_min.y;
     state.current_mouse_position_on_grid = TerminalBackend::selection_point(
         cursor_x,
         cursor_y,

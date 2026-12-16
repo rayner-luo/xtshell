@@ -1,12 +1,119 @@
 use super::*;
 
 pub(super) const MENU_ITEM_WIDTH: f32 = 232.0;
-pub(super) const CONTEXT_MENU_WIDTH: f32 = 196.0;
+pub(super) const CONTEXT_MENU_WIDTH: f32 = 148.0;
 const MENU_ITEM_HEIGHT: f32 = 26.0;
 const MENU_SHORTCUT_WIDTH: f32 = 46.0;
 
 pub(super) fn menu_popup_style(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
+}
+
+struct ToolbarPalette {
+    panel_bg: egui::Color32,
+    button_bg: egui::Color32,
+    button_border: egui::Color32,
+    hover_bg: egui::Color32,
+    hover_border: egui::Color32,
+    disabled_bg: egui::Color32,
+    disabled: egui::Color32,
+    text: egui::Color32,
+    icon_accent: egui::Color32,
+    accent: egui::Color32,
+    blue: egui::Color32,
+    danger: egui::Color32,
+    bg_app: egui::Color32,
+    divider: egui::Color32,
+}
+
+impl ToolbarPalette {
+    fn new(ui: &egui::Ui) -> Self {
+        if ui.visuals().dark_mode {
+            Self {
+                panel_bg: egui::Color32::from_rgb(0x25, 0x25, 0x25),
+                button_bg: egui::Color32::from_rgb(0x33, 0x33, 0x33),
+                button_border: egui::Color32::from_rgb(0x44, 0x44, 0x44),
+                hover_bg: egui::Color32::from_rgb(0x3c, 0x3c, 0x3c),
+                hover_border: egui::Color32::from_rgb(0x55, 0x55, 0x55),
+                disabled_bg: egui::Color32::from_rgb(0x2a, 0x2a, 0x2a),
+                disabled: egui::Color32::from_rgb(0x66, 0x66, 0x66),
+                text: egui::Color32::from_rgb(0xcc, 0xcc, 0xcc),
+                icon_accent: egui::Color32::from_rgb(0x64, 0xda, 0xfe),
+                accent: egui::Color32::from_rgb(0x4e, 0xc9, 0xb0),
+                blue: egui::Color32::from_rgb(0x9c, 0xdc, 0xfe),
+                danger: egui::Color32::from_rgb(0xff, 0x6b, 0x6b),
+                bg_app: egui::Color32::from_rgb(0x1e, 0x1e, 0x1e),
+                divider: egui::Color32::from_rgb(0x44, 0x44, 0x44),
+            }
+        } else {
+            Self {
+                panel_bg: egui::Color32::from_rgb(0xf9, 0xf9, 0xfa),
+                button_bg: egui::Color32::from_rgb(0xd5, 0xd5, 0xd8),
+                button_border: egui::Color32::from_rgb(0xbc, 0xbc, 0xbf),
+                hover_bg: egui::Color32::from_rgb(0xdc, 0xdc, 0xdf),
+                hover_border: egui::Color32::from_rgb(0xc4, 0xc4, 0xc8),
+                disabled_bg: egui::Color32::from_rgb(0xde, 0xde, 0xe0),
+                disabled: egui::Color32::from_rgb(0xb0, 0xb0, 0xb5),
+                text: egui::Color32::from_rgb(0x3a, 0x3a, 0x3c),
+                icon_accent: egui::Color32::from_rgb(0x0e, 0x86, 0xa8),
+                accent: egui::Color32::from_rgb(0x0e, 0x94, 0x88),
+                blue: egui::Color32::from_rgb(0x1a, 0x7c, 0xa8),
+                danger: egui::Color32::from_rgb(0xd9, 0x3b, 0x3b),
+                bg_app: egui::Color32::from_rgb(0xf2, 0xf2, 0xf3),
+                divider: egui::Color32::from_rgb(0xbc, 0xbc, 0xbf),
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn toolbar_icon_button(
+    ui: &mut egui::Ui,
+    palette: &ToolbarPalette,
+    texture: &egui::TextureHandle,
+    tip: &str,
+    enabled: bool,
+    color: egui::Color32,
+    hover_color: egui::Color32,
+    active: bool,
+    active_fill: Option<egui::Color32>,
+    active_color: Option<egui::Color32>,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+    let hovered = enabled && response.hovered();
+    let (fill, border, icon_color) = if !enabled {
+        (palette.disabled_bg, palette.button_border, palette.disabled)
+    } else if active {
+        (
+            active_fill.unwrap_or(palette.icon_accent),
+            palette.button_border,
+            active_color.unwrap_or(palette.bg_app),
+        )
+    } else if hovered {
+        (palette.hover_bg, palette.hover_border, hover_color)
+    } else {
+        (palette.button_bg, palette.button_border, color)
+    };
+    ui.painter().rect(
+        rect,
+        egui::CornerRadius::same(4),
+        fill,
+        egui::Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(16.0, 16.0));
+    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    ui.painter().image(texture.id(), icon_rect, uv, icon_color);
+    let response = response.on_hover_text(tip);
+    enabled && response.clicked()
+}
+
+fn toolbar_divider(ui: &mut egui::Ui, color: egui::Color32) {
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(1.0, 18.0), egui::Sense::hover());
+    ui.painter().rect_filled(rect, egui::CornerRadius::ZERO, color);
+    ui.add_space(4.0);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -19,6 +126,7 @@ fn menu_row_sized(
     enabled: bool,
     checked: bool,
     danger: bool,
+    reserve_shortcut: bool,
 ) -> bool {
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(width, MENU_ITEM_HEIGHT),
@@ -58,17 +166,19 @@ fn menu_row_sized(
             .halign(egui::Align::Center),
     );
     row.label(egui::RichText::new(label).color(text_color));
-    row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.add_sized(
-            egui::vec2(MENU_SHORTCUT_WIDTH, 18.0),
-            egui::Label::new(
-                egui::RichText::new(shortcut)
-                    .size(11.0)
-                    .color(ui.visuals().weak_text_color()),
-            )
-            .halign(egui::Align::RIGHT),
-        );
-    });
+    if reserve_shortcut {
+        row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_sized(
+                egui::vec2(MENU_SHORTCUT_WIDTH, 18.0),
+                egui::Label::new(
+                    egui::RichText::new(shortcut)
+                        .size(11.0)
+                        .color(ui.visuals().weak_text_color()),
+                )
+                .halign(egui::Align::RIGHT),
+            );
+        });
+    }
     if enabled {
         ui.interact(
             rect,
@@ -92,13 +202,15 @@ fn menu_row(
     danger: bool,
 ) -> bool {
     menu_row_sized(
-        ui, MENU_ITEM_WIDTH, icon, label, shortcut, enabled, checked, danger,
+        ui, MENU_ITEM_WIDTH, icon, label, shortcut, enabled, checked, danger, true,
     )
 }
 
-/// Fixed-width context-menu row with the same icon and shortcut columns as the menu bar.
+/// Fixed-width context-menu row: icon + text only (no shortcut column).
 pub(super) fn context_menu_row(ui: &mut egui::Ui, icon: &str, label: &str, danger: bool) -> bool {
-    menu_row_sized(ui, CONTEXT_MENU_WIDTH, icon, label, "", true, false, danger)
+    menu_row_sized(
+        ui, CONTEXT_MENU_WIDTH, icon, label, "", true, false, danger, false,
+    )
 }
 
 impl XtShellApp {
@@ -232,69 +344,113 @@ impl XtShellApp {
             });
         });
 
-        egui::Panel::top("poc-toolbar").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let icon = |ui: &mut egui::Ui,
-                            glyph: &str,
-                            tip: &str,
-                            enabled: bool|
-                 -> bool {
-                    ui.add_enabled(
-                        enabled,
-                        egui::Button::new(egui::RichText::new(glyph).size(15.0))
-                            .min_size(egui::vec2(30.0, 28.0)),
-                    )
-                    .on_hover_text(tip)
-                    .clicked()
-                };
-                if icon(ui, "➕", "新建", true) {
-                    app_action = Some(AppAction::New);
-                }
-                if icon(ui, "🔌", "断开", has_active) {
-                    app_action = Some(AppAction::Disconnect);
-                }
-                if icon(ui, "🔄", "重连", can_reconnect) {
-                    app_action = Some(AppAction::Reconnect);
-                }
-                ui.separator();
-                if icon(ui, "A", "会话字体设置", has_active) {
-                    app_action = Some(AppAction::FontSettings);
-                }
-                if icon(ui, "码", "输出编码（当前会话）", has_active) {
-                    app_action = Some(AppAction::EncodingSettings);
-                }
-                ui.separator();
-                if icon(ui, "📋", "复制选中内容", has_active) {
-                    app_action = Some(AppAction::Copy);
-                }
-                if icon(ui, "📥", "粘贴", has_active) {
-                    app_action = Some(AppAction::Paste);
-                }
-                ui.separator();
-                if icon(ui, "📁", "连接 SFTP", is_ssh_active) {
-                    app_action = Some(AppAction::Sftp);
-                }
-                if icon(ui, "🧩", "MCP 服务信息", true) {
-                    app_action = Some(AppAction::Mcp);
-                }
-                ui.separator();
-                let log_tip = match &active_log_path {
-                    Some(path) => format!("停止记录\n{path}"),
-                    None => "记录会话日志".to_string(),
-                };
-                if icon(ui, "📝", &log_tip, has_active) {
-                    app_action = Some(AppAction::ToggleSessionLog);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if !self.status.is_empty() {
-                        ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &self.status);
+        let toolbar_icons = self.toolbar_icons.clone();
+        let toolbar_palette = ToolbarPalette::new(ui);
+        let active_sftp = self.sftp.as_ref().is_some_and(|panel| {
+            self.tabs
+                .get(self.active)
+                .is_some_and(|tab| tab.session_id == panel.session_id)
+        });
+        let is_recording = self
+            .tabs
+            .get(self.active)
+            .map(|tab| tab.recording)
+            .unwrap_or(false);
+        egui::Panel::top("poc-toolbar")
+            .frame(
+                egui::Frame::side_top_panel(ui.style())
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .fill(toolbar_palette.panel_bg),
+            )
+            .show(ui, |ui| {
+                let palette = &toolbar_palette;
+                let icons = &toolbar_icons;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if toolbar_icon_button(
+                        ui, palette, &icons.add, "新建", true,
+                        palette.text, palette.text, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::New);
                     }
-                    if !self.zmodem_status.is_empty() {
-                        ui.colored_label(egui::Color32::from_rgb(120, 200, 255), &self.zmodem_status);
+                    if toolbar_icon_button(
+                        ui, palette, &icons.disconnect, "断开", has_active,
+                        palette.icon_accent, palette.icon_accent, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::Disconnect);
                     }
+                    if toolbar_icon_button(
+                        ui, palette, &icons.reconnect, "重连", can_reconnect,
+                        palette.icon_accent, palette.accent, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::Reconnect);
+                    }
+                    toolbar_divider(ui, palette.divider);
+                    if toolbar_icon_button(
+                        ui, palette, &icons.font, "会话字体设置", has_active,
+                        palette.text, palette.text, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::FontSettings);
+                    }
+                    if toolbar_icon_button(
+                        ui, palette, &icons.encoding, "输出编码（当前会话）", has_active,
+                        palette.icon_accent, palette.icon_accent, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::EncodingSettings);
+                    }
+                    toolbar_divider(ui, palette.divider);
+                    if toolbar_icon_button(
+                        ui, palette, &icons.copy, "复制选中内容", has_active,
+                        palette.icon_accent, palette.icon_accent, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::Copy);
+                    }
+                    if toolbar_icon_button(
+                        ui, palette, &icons.paste, "粘贴", has_active,
+                        palette.icon_accent, palette.icon_accent, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::Paste);
+                    }
+                    toolbar_divider(ui, palette.divider);
+                    if toolbar_icon_button(
+                        ui, palette, &icons.sftp, "连接 SFTP", is_ssh_active,
+                        palette.accent, palette.accent, active_sftp,
+                        Some(palette.accent), Some(palette.bg_app),
+                    ) {
+                        app_action = Some(AppAction::Sftp);
+                    }
+                    if toolbar_icon_button(
+                        ui, palette, &icons.mcp, "MCP 服务信息", true,
+                        palette.blue, palette.blue, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::Mcp);
+                    }
+                    toolbar_divider(ui, palette.divider);
+                    let log_tip = match &active_log_path {
+                        Some(path) => format!("停止记录\n{path}"),
+                        None => "记录会话日志".to_string(),
+                    };
+                    let log_color = if is_recording {
+                        palette.danger
+                    } else {
+                        palette.icon_accent
+                    };
+                    if toolbar_icon_button(
+                        ui, palette, &icons.log, &log_tip, has_active,
+                        log_color, log_color, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::ToggleSessionLog);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if !self.status.is_empty() {
+                            ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &self.status);
+                        }
+                        if !self.zmodem_status.is_empty() {
+                            ui.colored_label(egui::Color32::from_rgb(120, 200, 255), &self.zmodem_status);
+                        }
+                    });
                 });
             });
-        });
 
         if let Some(action) = app_action {
             match action {

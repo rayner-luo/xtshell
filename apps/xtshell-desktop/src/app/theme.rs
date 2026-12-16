@@ -3,6 +3,62 @@ use super::*;
 /// Shared height of the sidebar tab strip and terminal tab bar so their bottom dividers align.
 pub(super) const TAB_BAR_HEIGHT: f32 = 28.0;
 
+/// 1.0-style toolbar icons (SVG paths rendered to white/alpha PNGs, tinted at draw time).
+#[derive(Clone)]
+pub(super) struct ToolbarIcons {
+    pub add: egui::TextureHandle,
+    pub disconnect: egui::TextureHandle,
+    pub reconnect: egui::TextureHandle,
+    pub font: egui::TextureHandle,
+    pub encoding: egui::TextureHandle,
+    pub copy: egui::TextureHandle,
+    pub paste: egui::TextureHandle,
+    pub sftp: egui::TextureHandle,
+    pub mcp: egui::TextureHandle,
+    pub log: egui::TextureHandle,
+}
+
+impl ToolbarIcons {
+    pub(super) fn load(ctx: &egui::Context) -> Self {
+        fn load_icon(ctx: &egui::Context, name: &str, bytes: &[u8]) -> egui::TextureHandle {
+            let rgba = image::load_from_memory(bytes)
+                .expect("decode toolbar icon")
+                .to_rgba8();
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let color = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            ctx.load_texture(name, color, egui::TextureOptions::LINEAR)
+        }
+        Self {
+            add: load_icon(ctx, "toolbar-add", include_bytes!("toolbar_icons/add.png")),
+            disconnect: load_icon(
+                ctx,
+                "toolbar-disconnect",
+                include_bytes!("toolbar_icons/disconnect.png"),
+            ),
+            reconnect: load_icon(
+                ctx,
+                "toolbar-reconnect",
+                include_bytes!("toolbar_icons/reconnect.png"),
+            ),
+            font: load_icon(ctx, "toolbar-font", include_bytes!("toolbar_icons/font.png")),
+            encoding: load_icon(
+                ctx,
+                "toolbar-encoding",
+                include_bytes!("toolbar_icons/encoding.png"),
+            ),
+            copy: load_icon(ctx, "toolbar-copy", include_bytes!("toolbar_icons/copy.png")),
+            paste: load_icon(
+                ctx,
+                "toolbar-paste",
+                include_bytes!("toolbar_icons/paste.png"),
+            ),
+            sftp: load_icon(ctx, "toolbar-sftp", include_bytes!("toolbar_icons/sftp.png")),
+            mcp: load_icon(ctx, "toolbar-mcp", include_bytes!("toolbar_icons/mcp.png")),
+            log: load_icon(ctx, "toolbar-log", include_bytes!("toolbar_icons/log.png")),
+        }
+    }
+}
+
 pub(super) fn configure_style(ctx: &egui::Context) {
     ctx.all_styles_mut(|style| {
         let body_size = style
