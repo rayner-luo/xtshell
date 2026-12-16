@@ -304,13 +304,13 @@ impl XtShellApp {
 
         egui::Panel::top("poc-menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
-                ui.menu_button("文件", |ui| {
+                ui.menu_button(tr("文件"), |ui| {
                     menu_popup_style(ui);
                     if menu_icon_row(
                         ui,
                         &toolbar_icons.add,
                         toolbar_palette.icon_accent,
-                        "新建",
+                        tr("新建"),
                         "Ctrl+N",
                         true,
                         false,
@@ -324,7 +324,7 @@ impl XtShellApp {
                         ui,
                         &toolbar_icons.exit,
                         toolbar_palette.icon_accent,
-                        "退出",
+                        tr("退出"),
                         "",
                         true,
                         false,
@@ -334,13 +334,13 @@ impl XtShellApp {
                         ui.close();
                     }
                 });
-                ui.menu_button("编辑", |ui| {
+                ui.menu_button(tr("编辑"), |ui| {
                     menu_popup_style(ui);
                     if menu_icon_row(
                         ui,
                         &toolbar_icons.copy,
                         toolbar_palette.icon_accent,
-                        "复制",
+                        tr("复制"),
                         "",
                         has_active,
                         false,
@@ -353,7 +353,7 @@ impl XtShellApp {
                         ui,
                         &toolbar_icons.paste,
                         toolbar_palette.icon_accent,
-                        "粘贴",
+                        tr("粘贴"),
                         "",
                         has_active,
                         false,
@@ -363,13 +363,13 @@ impl XtShellApp {
                         ui.close();
                     }
                 });
-                ui.menu_button("会话", |ui| {
+                ui.menu_button(tr("会话"), |ui| {
                     menu_popup_style(ui);
                     if menu_icon_row(
                         ui,
                         &toolbar_icons.disconnect,
                         toolbar_palette.icon_accent,
-                        "断开",
+                        tr("断开"),
                         "",
                         has_active,
                         false,
@@ -382,7 +382,7 @@ impl XtShellApp {
                         ui,
                         &toolbar_icons.reconnect,
                         toolbar_palette.icon_accent,
-                        "重连",
+                        tr("重连"),
                         "",
                         can_reconnect,
                         false,
@@ -392,9 +392,9 @@ impl XtShellApp {
                         ui.close();
                     }
                     let log_label = if active_log_path.is_some() {
-                        "停止日志"
+                        tr("停止日志")
                     } else {
-                        "日志"
+                        tr("日志")
                     };
                     let log_color = if active_log_path.is_some() {
                         toolbar_palette.danger
@@ -418,7 +418,7 @@ impl XtShellApp {
                         ui,
                         &toolbar_icons.forward,
                         toolbar_palette.icon_accent,
-                        "转发状态",
+                        tr("转发状态"),
                         "",
                         has_active,
                         false,
@@ -432,7 +432,7 @@ impl XtShellApp {
                         ui,
                         &toolbar_icons.font,
                         toolbar_palette.icon_accent,
-                        "字体",
+                        tr("字体"),
                         "",
                         has_active,
                         false,
@@ -445,7 +445,7 @@ impl XtShellApp {
                         ui,
                         &toolbar_icons.encoding,
                         toolbar_palette.icon_accent,
-                        "编码",
+                        tr("编码"),
                         "",
                         has_active,
                         false,
@@ -458,7 +458,7 @@ impl XtShellApp {
                         ui,
                         &toolbar_icons.palette,
                         toolbar_palette.icon_accent,
-                        "配色",
+                        tr("配色"),
                         "",
                         has_active,
                         false,
@@ -468,7 +468,7 @@ impl XtShellApp {
                         ui.close();
                     }
                 });
-                ui.menu_button("设置", |ui| {
+                ui.menu_button(tr("设置"), |ui| {
                     menu_popup_style(ui);
                     let theme_icon = egui::Image::from_texture(
                         egui::load::SizedTexture::new(
@@ -477,15 +477,61 @@ impl XtShellApp {
                         ),
                     )
                     .tint(toolbar_palette.icon_accent);
-                    ui.menu_button((theme_icon, "主题"), |ui| {
+                    ui.menu_button((theme_icon, tr("主题")), |ui| {
                         menu_popup_style(ui);
                         let dark = self.app_theme == "dark";
-                        if menu_row(ui, "", "深色", "", true, dark, false) {
+                        if menu_row(ui, "", tr("深色"), "", true, dark, false) {
                             app_action = Some(AppAction::ThemeDark);
                             ui.close();
                         }
-                        if menu_row(ui, "", "浅色", "", true, !dark, false) {
+                        if menu_row(ui, "", tr("浅色"), "", true, !dark, false) {
                             app_action = Some(AppAction::ThemeLight);
+                            ui.close();
+                        }
+                    });
+                    let language_icon = egui::Image::from_texture(
+                        egui::load::SizedTexture::new(
+                            toolbar_icons.language.id(),
+                            egui::vec2(16.0, 16.0),
+                        ),
+                    )
+                    .tint(toolbar_palette.icon_accent);
+                    ui.menu_button((language_icon, tr("语言")), |ui| {
+                        menu_popup_style(ui);
+                        if menu_row(
+                            ui,
+                            "",
+                            tr("简体中文"),
+                            "",
+                            true,
+                            self.language == Language::ZhCn,
+                            false,
+                        ) {
+                            app_action = Some(AppAction::LanguageZhCn);
+                            ui.close();
+                        }
+                        if menu_row(
+                            ui,
+                            "",
+                            tr("繁體中文"),
+                            "",
+                            true,
+                            self.language == Language::ZhTw,
+                            false,
+                        ) {
+                            app_action = Some(AppAction::LanguageZhTw);
+                            ui.close();
+                        }
+                        if menu_row(
+                            ui,
+                            "",
+                            "English",
+                            "",
+                            true,
+                            self.language == Language::En,
+                            false,
+                        ) {
+                            app_action = Some(AppAction::LanguageEn);
                             ui.close();
                         }
                     });
@@ -493,7 +539,7 @@ impl XtShellApp {
                         ui,
                         &toolbar_icons.font,
                         toolbar_palette.icon_accent,
-                        "默认设置",
+                        tr("默认设置"),
                         "",
                         true,
                         false,
@@ -503,7 +549,7 @@ impl XtShellApp {
                         ui.close();
                     }
                 });
-                ui.menu_button("工具", |ui| {
+                ui.menu_button(tr("工具"), |ui| {
                     menu_popup_style(ui);
                     if menu_icon_row(
                         ui,
@@ -532,13 +578,13 @@ impl XtShellApp {
                         ui.close();
                     }
                 });
-                ui.menu_button("帮助", |ui| {
+                ui.menu_button(tr("帮助"), |ui| {
                     menu_popup_style(ui);
                     if menu_icon_row(
                         ui,
                         &toolbar_icons.about,
                         toolbar_palette.icon_accent,
-                        "关于",
+                        tr("关于"),
                         "",
                         true,
                         false,
@@ -551,7 +597,7 @@ impl XtShellApp {
                         ui,
                         &toolbar_icons.log,
                         toolbar_palette.icon_accent,
-                        "日志",
+                        tr("日志"),
                         "",
                         true,
                         false,
@@ -586,67 +632,67 @@ impl XtShellApp {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if toolbar_icon_button(
-                        ui, palette, &icons.add, "新建", true,
+                        ui, palette, &icons.add, tr("新建"), true,
                         palette.text, palette.text, false, None, None,
                     ) {
                         app_action = Some(AppAction::New);
                     }
                     if toolbar_icon_button(
-                        ui, palette, &icons.disconnect, "断开", has_active,
+                        ui, palette, &icons.disconnect, tr("断开"), has_active,
                         palette.icon_accent, palette.icon_accent, false, None, None,
                     ) {
                         app_action = Some(AppAction::Disconnect);
                     }
                     if toolbar_icon_button(
-                        ui, palette, &icons.reconnect, "重连", can_reconnect,
+                        ui, palette, &icons.reconnect, tr("重连"), can_reconnect,
                         palette.icon_accent, palette.accent, false, None, None,
                     ) {
                         app_action = Some(AppAction::Reconnect);
                     }
                     toolbar_divider(ui, palette.divider);
                     if toolbar_icon_button(
-                        ui, palette, &icons.font, "会话字体设置", has_active,
+                        ui, palette, &icons.font, tr("会话字体设置"), has_active,
                         palette.text, palette.text, false, None, None,
                     ) {
                         app_action = Some(AppAction::FontSettings);
                     }
                     if toolbar_icon_button(
-                        ui, palette, &icons.encoding, "输出编码（当前会话）", has_active,
+                        ui, palette, &icons.encoding, tr("输出编码（当前会话）"), has_active,
                         palette.icon_accent, palette.icon_accent, false, None, None,
                     ) {
                         app_action = Some(AppAction::EncodingSettings);
                     }
                     toolbar_divider(ui, palette.divider);
                     if toolbar_icon_button(
-                        ui, palette, &icons.copy, "复制选中内容", has_active,
+                        ui, palette, &icons.copy, tr("复制选中内容"), has_active,
                         palette.icon_accent, palette.icon_accent, false, None, None,
                     ) {
                         app_action = Some(AppAction::Copy);
                     }
                     if toolbar_icon_button(
-                        ui, palette, &icons.paste, "粘贴", has_active,
+                        ui, palette, &icons.paste, tr("粘贴"), has_active,
                         palette.icon_accent, palette.icon_accent, false, None, None,
                     ) {
                         app_action = Some(AppAction::Paste);
                     }
                     toolbar_divider(ui, palette.divider);
                     if toolbar_icon_button(
-                        ui, palette, &icons.sftp, "连接 SFTP", is_ssh_active,
+                        ui, palette, &icons.sftp, tr("连接 SFTP"), is_ssh_active,
                         palette.accent, palette.accent, active_sftp,
                         Some(palette.accent), Some(palette.bg_app),
                     ) {
                         app_action = Some(AppAction::Sftp);
                     }
                     if toolbar_icon_button(
-                        ui, palette, &icons.mcp, "MCP 服务信息", true,
+                        ui, palette, &icons.mcp, tr("MCP 服务信息"), true,
                         palette.blue, palette.blue, false, None, None,
                     ) {
                         app_action = Some(AppAction::Mcp);
                     }
                     toolbar_divider(ui, palette.divider);
                     let log_tip = match &active_log_path {
-                        Some(path) => format!("停止记录\n{path}"),
-                        None => "记录会话日志".to_string(),
+                        Some(path) => tf("停止记录\n{path}", &[("path", path.clone())]),
+                        None => tr("记录会话日志").to_string(),
                     };
                     let log_color = if is_recording {
                         palette.danger
@@ -732,6 +778,17 @@ impl XtShellApp {
                     ctx.set_visuals(egui::Visuals::light());
                     self.save_settings();
                 }
+                AppAction::LanguageZhCn | AppAction::LanguageZhTw | AppAction::LanguageEn => {
+                    self.language = match action {
+                        AppAction::LanguageZhTw => Language::ZhTw,
+                        AppAction::LanguageEn => Language::En,
+                        _ => Language::ZhCn,
+                    };
+                    set_language(self.language);
+                    self.status.clear();
+                    self.save_settings();
+                    ctx.request_repaint();
+                }
                 AppAction::Sftp => {
                     if is_ssh_active {
                         self.sidebar_tab = SidebarTab::Sftp;
@@ -746,7 +803,7 @@ impl XtShellApp {
                             self.open_sftp();
                         }
                     } else {
-                        self.status = "当前会话不支持 SFTP（仅 SSH）".to_string();
+                        self.status = tr("当前会话不支持 SFTP（仅 SSH）").to_string();
                     }
                 }
                 AppAction::Mcp => self.mcp_dialog = true,

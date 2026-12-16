@@ -11,11 +11,11 @@ impl XtShellApp {
             let mut save = false;
             let mut cancel = false;
             let title = if form.id.is_some() {
-                "编辑会话"
+                tr("编辑会话")
             } else if form.connect {
-                "新建会话"
+                tr("新建会话")
             } else {
-                "新建档案"
+                tr("新建档案")
             };
             egui::Window::new(title)
                 .collapsible(false)
@@ -26,9 +26,9 @@ impl XtShellApp {
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
                         for (key, label, enabled) in [
-                            ("general", "常规", true),
-                            ("terminal", "终端", true),
-                            ("forward", "转发", form.protocol == "ssh"),
+                            ("general", tr("常规"), true),
+                            ("terminal", tr("终端"), true),
+                            ("forward", tr("转发"), form.protocol == "ssh"),
                         ] {
                             ui.add_enabled_ui(enabled, |ui| {
                                 if ui.selectable_label(form.active_tab == key, label).clicked() {
@@ -44,7 +44,7 @@ impl XtShellApp {
                                 .num_columns(2)
                                 .spacing([12.0, 12.0])
                                 .show(ui, |ui| {
-                                    ui.label("编码");
+                                    ui.label(tr("编码"));
                                     egui::ComboBox::from_id_salt("profile-encoding")
                                         .selected_text(option_label(
                                             ENCODING_OPTIONS.as_slice(),
@@ -61,7 +61,7 @@ impl XtShellApp {
                                             }
                                         });
                                     ui.end_row();
-                                    ui.label("字体");
+                                    ui.label(tr("字体"));
                                     egui::ComboBox::from_id_salt("profile-font")
                                         .selected_text(option_label(
                                             FONT_OPTIONS.as_slice(),
@@ -78,13 +78,13 @@ impl XtShellApp {
                                             }
                                         });
                                     ui.end_row();
-                                    ui.label("字号");
+                                    ui.label(tr("字号"));
                                     ui.add(
                                         egui::TextEdit::singleline(&mut form.font_size)
                                             .desired_width(80.0),
                                     );
                                     ui.end_row();
-                                    ui.label("配色");
+                                    ui.label(tr("配色"));
                                     egui::ComboBox::from_id_salt("profile-color")
                                         .selected_text(option_label(
                                             COLOR_SCHEME_OPTIONS.as_slice(),
@@ -96,17 +96,17 @@ impl XtShellApp {
                                                 ui.selectable_value(
                                                     &mut form.color_scheme,
                                                     value.to_string(),
-                                                    label,
+                                                    tr(label),
                                                 );
                                             }
                                         });
                                     ui.end_row();
                                 });
-                            ui.label("以上设置仅对本会话生效，未修改时沿用全局设置。");
+                            ui.label(tr("以上设置仅对本会话生效，未修改时沿用全局设置。"));
                         }
                         "forward" if form.protocol == "ssh" => {
                             ui.horizontal(|ui| {
-                                ui.checkbox(&mut form.socks5_enabled, "SOCKS5 代理");
+                                ui.checkbox(&mut form.socks5_enabled, tr("SOCKS5 代理"));
                                 ui.label("127.0.0.1");
                                 ui.label(":");
                                 ui.add_enabled(
@@ -117,8 +117,8 @@ impl XtShellApp {
                             });
                             ui.separator();
                             ui.horizontal(|ui| {
-                                ui.strong("本地端口转发");
-                                if dialog_small_button(ui, "+ 添加").clicked() {
+                                ui.strong(tr("本地端口转发"));
+                                if dialog_small_button(ui, tr("+ 添加")).clicked() {
                                     form.forwards.push(ForwardForm {
                                         local_addr: String::new(),
                                         local_port: String::new(),
@@ -129,7 +129,7 @@ impl XtShellApp {
                             });
                             if form.forwards.is_empty() {
                                 ui.label(
-                                    "暂无转发规则。添加后连接时会在本地监听，并经本会话转发到远端。",
+                                    tr("暂无转发规则。添加后连接时会在本地监听，并经本会话转发到远端。"),
                                 );
                             } else {
                                 let mut remove: Option<usize> = None;
@@ -137,10 +137,10 @@ impl XtShellApp {
                                     .num_columns(5)
                                     .spacing([10.0, 8.0])
                                     .show(ui, |ui| {
-                                        ui.label("本地地址");
-                                        ui.label("本地端口");
-                                        ui.label("远端地址");
-                                        ui.label("远端端口");
+                                        ui.label(tr("本地地址"));
+                                        ui.label(tr("本地端口"));
+                                        ui.label(tr("远端地址"));
+                                        ui.label(tr("远端端口"));
                                         ui.label("");
                                         ui.end_row();
                                         for (index, forward) in form.forwards.iter_mut().enumerate() {
@@ -163,7 +163,7 @@ impl XtShellApp {
                                                     .desired_width(55.0),
                                             );
                                             if dialog_square_button(ui, "✕")
-                                                .on_hover_text("删除")
+                                                .on_hover_text(tr("删除"))
                                                 .clicked()
                                             {
                                                 remove = Some(index);
@@ -176,7 +176,7 @@ impl XtShellApp {
                                 }
                             }
                             ui.label(
-                                "例：本地 127.0.0.1:8080 → 远端 127.0.0.1:80，本机访问 127.0.0.1:8080 即等价于在服务器上访问 80 端口。",
+                                tr("例：本地 127.0.0.1:8080 → 远端 127.0.0.1:80，本机访问 127.0.0.1:8080 即等价于在服务器上访问 80 端口。"),
                             );
                         }
                         _ => {
@@ -184,7 +184,7 @@ impl XtShellApp {
                                 .num_columns(2)
                                 .spacing([12.0, 12.0])
                                 .show(ui, |ui| {
-                                    ui.label("协议");
+                                    ui.label(tr("协议"));
                                     egui::ComboBox::from_id_salt("profile-protocol")
                                         .selected_text(match form.protocol.as_str() {
                                             "ssh" => "SSH",
@@ -211,26 +211,26 @@ impl XtShellApp {
                                     ui.end_row();
                                     match form.protocol.as_str() {
                                         "ssh" | "telnet" => {
-                                            ui.label("主机");
+                                            ui.label(tr("主机"));
                                             ui.add(
                                                 egui::TextEdit::singleline(&mut form.host)
                                                     .hint_text("example.com"),
                                             );
                                             ui.end_row();
-                                            ui.label("端口");
+                                            ui.label(tr("端口"));
                                             ui.add(
                                                 egui::TextEdit::singleline(&mut form.port)
                                                     .desired_width(80.0),
                                             );
                                             ui.end_row();
                                             if form.protocol == "telnet" {
-                                                ui.label("账号");
+                                                ui.label(tr("账号"));
                                                 ui.add(
                                                     egui::TextEdit::singleline(&mut form.username)
                                                         .hint_text("root"),
                                                 );
                                                 ui.end_row();
-                                                ui.label("密码");
+                                                ui.label(tr("密码"));
                                                 ui.add(
                                                     egui::TextEdit::singleline(
                                                         &mut form.password,
@@ -239,18 +239,18 @@ impl XtShellApp {
                                                 );
                                                 ui.end_row();
                                             } else {
-                                                ui.label("用户名");
+                                                ui.label(tr("用户名"));
                                                 ui.add(
                                                     egui::TextEdit::singleline(&mut form.username)
                                                         .hint_text("root"),
                                                 );
                                                 ui.end_row();
-                                                ui.label("认证方式");
+                                                ui.label(tr("认证方式"));
                                                 ui.horizontal(|ui| {
                                                     if ui
                                                         .selectable_label(
                                                             form.auth_mode == "password",
-                                                            "密码",
+                                                            tr("密码"),
                                                         )
                                                         .clicked()
                                                     {
@@ -260,7 +260,7 @@ impl XtShellApp {
                                                     if ui
                                                         .selectable_label(
                                                             form.auth_mode == "key",
-                                                            "私钥",
+                                                            tr("私钥"),
                                                         )
                                                         .clicked()
                                                     {
@@ -269,7 +269,7 @@ impl XtShellApp {
                                                 });
                                                 ui.end_row();
                                                 if form.auth_mode == "key" {
-                                                    ui.label("私钥路径");
+                                                    ui.label(tr("私钥路径"));
                                                     ui.add(
                                                         egui::TextEdit::singleline(
                                                             &mut form.private_key,
@@ -279,7 +279,7 @@ impl XtShellApp {
                                                         ),
                                                     );
                                                     ui.end_row();
-                                                    ui.label("私钥口令");
+                                                    ui.label(tr("私钥口令"));
                                                     ui.add(
                                                         egui::TextEdit::singleline(
                                                             &mut form.passphrase,
@@ -288,7 +288,7 @@ impl XtShellApp {
                                                     );
                                                     ui.end_row();
                                                 } else {
-                                                    ui.label("密码");
+                                                    ui.label(tr("密码"));
                                                     ui.add(
                                                         egui::TextEdit::singleline(
                                                             &mut form.password,
@@ -303,11 +303,11 @@ impl XtShellApp {
                                             if !form.serial_ports_loaded {
                                                 form.refresh_serial_ports();
                                             }
-                                            ui.label("串口");
+                                            ui.label(tr("串口"));
                                             ui.horizontal(|ui| {
                                                 let ports = form.serial_ports.clone();
                                                 let selected = if form.serial_port.is_empty() {
-                                                    "未检测到串口".to_string()
+                                                    tr("未检测到串口").to_string()
                                                 } else if let Some((_, kind)) = ports
                                                     .iter()
                                                     .find(|(path, _)| path == &form.serial_port)
@@ -323,7 +323,7 @@ impl XtShellApp {
                                                 .width(220.0)
                                                 .show_ui(ui, |ui| {
                                                     if ports.is_empty() {
-                                                        ui.label("未检测到串口");
+                                                        ui.label(tr("未检测到串口"));
                                                     }
                                                     for (path, kind) in &ports {
                                                         ui.selectable_value(
@@ -335,14 +335,14 @@ impl XtShellApp {
                                                 });
                                                 if ui
                                                     .small_button("⟳")
-                                                    .on_hover_text("重新查询串口")
+                                                    .on_hover_text(tr("重新查询串口"))
                                                     .clicked()
                                                 {
                                                     form.serial_ports_loaded = false;
                                                 }
                                             });
                                             ui.end_row();
-                                            ui.label("波特率");
+                                            ui.label(tr("波特率"));
                                             let baud = form
                                                 .baud_rate
                                                 .trim()
@@ -368,7 +368,7 @@ impl XtShellApp {
                                                     }
                                                 });
                                             ui.end_row();
-                                            ui.label("数据位");
+                                            ui.label(tr("数据位"));
                                             let data_bits = form
                                                 .data_bits
                                                 .trim()
@@ -387,7 +387,7 @@ impl XtShellApp {
                                                     }
                                                 });
                                             ui.end_row();
-                                            ui.label("停止位");
+                                            ui.label(tr("停止位"));
                                             let stop_bits = form
                                                 .stop_bits
                                                 .trim()
@@ -406,7 +406,7 @@ impl XtShellApp {
                                                     }
                                                 });
                                             ui.end_row();
-                                            ui.label("校验位");
+                                            ui.label(tr("校验位"));
                                             egui::ComboBox::from_id_salt("profile-parity")
                                                 .selected_text(form.parity.clone())
                                                 .width(180.0)
@@ -417,7 +417,7 @@ impl XtShellApp {
                                                             if ui
                                                                 .selectable_label(
                                                                     form.parity == value,
-                                                                    label,
+                                                                    tr(label),
                                                                 )
                                                                 .clicked()
                                                             {
@@ -435,11 +435,11 @@ impl XtShellApp {
                                                 ui.add(
                                                     egui::TextEdit::singleline(&mut form.shell)
                                                         .hint_text(
-                                                            "留空使用系统默认（cmd.exe / $SHELL）",
+                                                            tr("留空使用系统默认（cmd.exe / $SHELL）"),
                                                         ),
                                                 );
-                                                if dialog_compact_button(ui, "浏览…", true)
-                                                    .on_hover_text("选择 Shell 程序")
+                                                if dialog_compact_button(ui, tr("浏览…"), true)
+                                                    .on_hover_text(tr("选择 Shell 程序"))
                                                     .clicked()
                                                 {
                                                     if let Some(path) =
@@ -450,15 +450,15 @@ impl XtShellApp {
                                                             .into_owned();
                                                     }
                                                 }
-                                                if dialog_compact_button(ui, "清除", true)
-                                                    .on_hover_text("清除，使用系统默认")
+                                                if dialog_compact_button(ui, tr("清除"), true)
+                                                    .on_hover_text(tr("清除，使用系统默认"))
                                                     .clicked()
                                                 {
                                                     form.shell.clear();
                                                 }
                                             });
                                             ui.end_row();
-                                            ui.label("参数");
+                                            ui.label(tr("参数"));
                                             let args_enabled =
                                                 !form.shell.trim().is_empty();
                                             ui.add_enabled(
@@ -466,22 +466,22 @@ impl XtShellApp {
                                                 egui::TextEdit::singleline(
                                                     &mut form.shell_args,
                                                 )
-                                                .hint_text("如 -NoLogo"),
+                                                .hint_text(tr("如 -NoLogo")),
                                             );
                                             ui.end_row();
                                         }
                                         _ => {}
                                     }
                                     let name_placeholder = if form.protocol == "local" {
-                                        "自动使用 Shell 名".to_string()
+                                        tr("自动使用 Shell 名").to_string()
                                     } else if form.protocol == "serial" {
-                                        "自动使用串口名".to_string()
+                                        tr("自动使用串口名").to_string()
                                     } else if form.host.trim().is_empty() {
-                                        "自动使用主机名".to_string()
+                                        tr("自动使用主机名").to_string()
                                     } else {
                                         form.host.trim().to_string()
                                     };
-                                    ui.label("会话名称");
+                                    ui.label(tr("会话名称"));
                                     ui.add(
                                         egui::TextEdit::singleline(&mut form.name)
                                             .hint_text(name_placeholder),
@@ -490,11 +490,11 @@ impl XtShellApp {
                                     if form.protocol == "ssh" || form.protocol == "telnet" {
                                         let remember_label =
                                             if form.id.is_some() && form.has_stored_password {
-                                                "已记住密码（留空密码框则保留原密码）"
+                                                tr("已记住密码（留空密码框则保留原密码）")
                                             } else {
-                                                "加密保存密码/私钥口令（默认不记住）"
+                                                tr("加密保存密码/私钥口令（默认不记住）")
                                             };
-                                        ui.label("记住密码");
+                                        ui.label(tr("记住密码"));
                                         ui.checkbox(&mut form.remember_password, remember_label);
                                         ui.end_row();
                                     }
@@ -504,12 +504,12 @@ impl XtShellApp {
                     if !form.error.is_empty() {
                         ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &form.error);
                     }
-                    let submit_label = if form.connect { "连接" } else { "保存" };
+                    let submit_label = if form.connect { tr("连接") } else { tr("保存") };
                     dialog_footer(ui, |ui| {
                         if dialog_button(ui, submit_label, true, true).clicked() {
                             save = true;
                         }
-                        if dialog_button(ui, "取消", false, true).clicked() {
+                        if dialog_button(ui, tr("取消"), false, true).clicked() {
                             cancel = true;
                         }
                     });

@@ -4,7 +4,7 @@ use super::menu::{context_menu_row, menu_popup_style};
 impl XtShellApp {
     pub(super) fn open_sftp(&mut self) {
         let Some(tab) = self.tabs.get(self.active) else {
-            self.status = "没有活动会话".to_string();
+            self.status = tr("没有活动会话").to_string();
             return;
         };
         let session_id = tab.session_id.clone();
@@ -61,7 +61,7 @@ impl XtShellApp {
                         Ok(()) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id: session_id.clone(),
-                                message: format!("已创建目录 {dir}"),
+                                message: tf("已创建目录 {dir}", &[("dir", (dir).to_string())]),
                             });
                             if !refresh_path.is_empty() {
                                 match xtshell_core::sftp::list(&sftp, &session_id, &refresh_path).await {
@@ -76,7 +76,7 @@ impl XtShellApp {
                                     Err(err) => {
                                         let _ = tx.send(CoreEvent::SftpNotice {
                                             session_id,
-                                            message: format!("刷新失败: {err}"),
+                                            message: tf("刷新失败: {err}", &[("err", (err).to_string())]),
                                         });
                                     }
                                 }
@@ -85,7 +85,7 @@ impl XtShellApp {
                         Err(err) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id,
-                                message: format!("新建目录失败: {err}"),
+                                message: tf("新建目录失败: {err}", &[("err", (err).to_string())]),
                             });
                         }
                     }
@@ -95,7 +95,7 @@ impl XtShellApp {
                         Ok(()) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id: session_id.clone(),
-                                message: format!("已重命名 {old} -> {new}"),
+                                message: tf("已重命名 {old} -> {new}", &[("old", (old).to_string()), ("new", (new).to_string())]),
                             });
                             if !refresh_path.is_empty() {
                                 match xtshell_core::sftp::list(&sftp, &session_id, &refresh_path).await {
@@ -110,7 +110,7 @@ impl XtShellApp {
                                     Err(err) => {
                                         let _ = tx.send(CoreEvent::SftpNotice {
                                             session_id,
-                                            message: format!("刷新失败: {err}"),
+                                            message: tf("刷新失败: {err}", &[("err", (err).to_string())]),
                                         });
                                     }
                                 }
@@ -119,7 +119,7 @@ impl XtShellApp {
                         Err(err) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id,
-                                message: format!("重命名失败: {err}"),
+                                message: tf("重命名失败: {err}", &[("err", (err).to_string())]),
                             });
                         }
                     }
@@ -129,7 +129,7 @@ impl XtShellApp {
                         Ok(()) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id: session_id.clone(),
-                                message: format!("已删除 {remote}"),
+                                message: tf("已删除 {remote}", &[("remote", (remote).to_string())]),
                             });
                             if !refresh_path.is_empty() {
                                 match xtshell_core::sftp::list(&sftp, &session_id, &refresh_path).await {
@@ -144,7 +144,7 @@ impl XtShellApp {
                                     Err(err) => {
                                         let _ = tx.send(CoreEvent::SftpNotice {
                                             session_id,
-                                            message: format!("刷新失败: {err}"),
+                                            message: tf("刷新失败: {err}", &[("err", (err).to_string())]),
                                         });
                                     }
                                 }
@@ -153,7 +153,7 @@ impl XtShellApp {
                         Err(err) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id,
-                                message: format!("删除失败: {err}"),
+                                message: tf("删除失败: {err}", &[("err", (err).to_string())]),
                             });
                         }
                     }
@@ -173,7 +173,7 @@ impl XtShellApp {
                         Ok((done, skipped)) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id: session_id.clone(),
-                                message: format!("上传完成: done={done} skipped={skipped}"),
+                                message: tf("上传完成: done={done} skipped={skipped}", &[("done", (done).to_string()), ("skipped", (skipped).to_string())]),
                             });
                             match xtshell_core::sftp::list(&sftp, &session_id, &remote_dir).await {
                                 Ok(entries) => {
@@ -187,7 +187,7 @@ impl XtShellApp {
                                 Err(err) => {
                                     let _ = tx.send(CoreEvent::SftpNotice {
                                         session_id,
-                                        message: format!("刷新失败: {err}"),
+                                        message: tf("刷新失败: {err}", &[("err", (err).to_string())]),
                                     });
                                 }
                             }
@@ -195,7 +195,7 @@ impl XtShellApp {
                         Err(err) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id,
-                                message: format!("上传失败: {err}"),
+                                message: tf("上传失败: {err}", &[("err", (err).to_string())]),
                             });
                         }
                     }
@@ -213,13 +213,13 @@ impl XtShellApp {
                         Ok(n) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id,
-                                message: format!("下载完成: {n} 字节 -> {local}"),
+                                message: tf("下载完成: {n} 字节 -> {local}", &[("n", (n).to_string()), ("local", (local).to_string())]),
                             });
                         }
                         Err(err) => {
                             let _ = tx.send(CoreEvent::SftpNotice {
                                 session_id,
-                                message: format!("下载失败: {err}"),
+                                message: tf("下载失败: {err}", &[("err", (err).to_string())]),
                             });
                         }
                     }
@@ -256,7 +256,7 @@ impl XtShellApp {
                 let path = parent_remote_path(&current_path);
                 panel.path = path.clone();
                 panel.path_input = path.clone();
-                panel.status = "加载中…".to_string();
+                panel.status = tr("加载中…").to_string();
                 Some(SftpJob::List {
                     session_id,
                     path,
@@ -265,7 +265,7 @@ impl XtShellApp {
             SftpAction::OpenDir(path) => {
                 panel.path = path.clone();
                 panel.path_input = path.clone();
-                panel.status = "加载中…".to_string();
+                panel.status = tr("加载中…").to_string();
                 Some(SftpJob::List {
                     session_id,
                     path,
@@ -274,11 +274,11 @@ impl XtShellApp {
             SftpAction::Mkdir(name) => {
                 let name = name.trim().to_string();
                 if name.is_empty() {
-                    panel.status = "目录名不能为空".to_string();
+                    panel.status = tr("目录名不能为空").to_string();
                     None
                 } else {
                     let dir = remote_join(&current_path, &name);
-                    panel.status = format!("创建目录 {dir}…");
+                    panel.status = tf("创建目录 {dir}…", &[("dir", (dir).to_string())]);
                     Some(SftpJob::Mkdir {
                         session_id,
                         dir,
@@ -287,7 +287,7 @@ impl XtShellApp {
                 }
             }
             SftpAction::Rename { old, new } => {
-                panel.status = format!("重命名 {old}…");
+                panel.status = tf("重命名 {old}…", &[("old", (old).to_string())]);
                 Some(SftpJob::Rename {
                     session_id,
                     old,
@@ -296,7 +296,7 @@ impl XtShellApp {
                 })
             }
             SftpAction::Remove { remote, is_dir } => {
-                panel.status = format!("删除 {remote}…");
+                panel.status = tf("删除 {remote}…", &[("remote", (remote).to_string())]);
                 Some(SftpJob::Remove {
                     session_id,
                     remote,
@@ -307,10 +307,10 @@ impl XtShellApp {
             SftpAction::Upload { local, overwrite } => {
                 let local = local.trim().to_string();
                 if local.is_empty() {
-                    panel.status = "本地路径不能为空".to_string();
+                    panel.status = tr("本地路径不能为空").to_string();
                     None
                 } else {
-                    panel.status = format!("上传 {local}…");
+                    panel.status = tf("上传 {local}…", &[("local", (local).to_string())]);
                     Some(SftpJob::Upload {
                         session_id,
                         remote_dir: current_path,
@@ -323,10 +323,10 @@ impl XtShellApp {
                 let remote = remote.trim().to_string();
                 let local = local.trim().to_string();
                 if remote.is_empty() || local.is_empty() {
-                    panel.status = "远端/本地路径不能为空".to_string();
+                    panel.status = tr("远端/本地路径不能为空").to_string();
                     None
                 } else {
-                    panel.status = format!("下载 {remote}…");
+                    panel.status = tf("下载 {remote}…", &[("remote", (remote).to_string())]);
                     Some(SftpJob::Download {
                         session_id,
                         remote,
@@ -351,7 +351,7 @@ pub(super) fn show_sftp_panel_ui(
         ($ui:expr, $action:ident, $request:ident) => {{
             let ui = $ui;
             menu_popup_style(ui);
-            if context_menu_row(ui, "📤", "上传文件…", false) {
+            if context_menu_row(ui, "📤", tr("上传文件…"), false) {
                 if let Some(local) = rfd::FileDialog::new().pick_file() {
                     $action = Some(SftpAction::Upload {
                         local: local.to_string_lossy().into_owned(),
@@ -360,10 +360,10 @@ pub(super) fn show_sftp_panel_ui(
                 }
                 ui.close();
             }
-            if context_menu_row(ui, "📁", "新建目录", false) {
+            if context_menu_row(ui, "📁", tr("新建目录"), false) {
                 $request = Some(SftpInputDialog {
-                    title: "新建目录".to_string(),
-                    message: "目录名：".to_string(),
+                    title: tr("新建目录").to_string(),
+                    message: tr("目录名：").to_string(),
                     value: String::new(),
                     kind: SftpInputKind::Mkdir,
                     error: String::new(),
@@ -419,7 +419,7 @@ pub(super) fn show_sftp_panel_ui(
                     }
                     name_response.context_menu(|ui| {
                         menu_popup_style(ui);
-                        if !entry.is_dir && context_menu_row(ui, "📥", "下载", false) {
+                        if !entry.is_dir && context_menu_row(ui, "📥", tr("下载"), false) {
                             if let Some(local) = rfd::FileDialog::new()
                                 .set_file_name(&entry.name)
                                 .save_file()
@@ -431,10 +431,10 @@ pub(super) fn show_sftp_panel_ui(
                             }
                             ui.close();
                         }
-                        if context_menu_row(ui, "✏", "重命名", false) {
+                        if context_menu_row(ui, "✏", tr("重命名"), false) {
                             sftp_input_request = Some(SftpInputDialog {
-                                title: "重命名".to_string(),
-                                message: "新名称：".to_string(),
+                                title: tr("重命名").to_string(),
+                                message: tr("新名称：").to_string(),
                                 value: entry.name.clone(),
                                 kind: SftpInputKind::Rename {
                                     remote: remote.clone(),
@@ -444,7 +444,7 @@ pub(super) fn show_sftp_panel_ui(
                             });
                             ui.close();
                         }
-                        if context_menu_row(ui, "🗑", "删除", true) {
+                        if context_menu_row(ui, "🗑", tr("删除"), true) {
                             sftp_action = Some(SftpAction::Remove {
                                 remote: remote.clone(),
                                 is_dir: entry.is_dir,
@@ -470,7 +470,7 @@ pub(super) fn show_sftp_panel_ui(
                 });
             }
             if panel.entries.is_empty() {
-                ui.label("空目录");
+                ui.label(tr("空目录"));
             }
         });
     (sftp_action, sftp_input_request)

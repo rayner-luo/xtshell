@@ -26,7 +26,7 @@ impl XtShellApp {
             .show(ui, |ui| {
             if self.tabs.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("⌨\n新建会话 (Ctrl+N)");
+                    ui.label(tr("⌨\n新建会话 (Ctrl+N)"));
                 });
                 return;
             }
@@ -49,7 +49,7 @@ impl XtShellApp {
                         if ui.selectable_label(self.active == index, &tab.title).clicked() {
                             select_tab = Some(index);
                         }
-                        if ui.small_button("✕").on_hover_text("关闭").clicked() {
+                        if ui.small_button("✕").on_hover_text(tr("关闭")).clicked() {
                             close_tab = Some(index);
                         }
                         ui.separator();
@@ -115,7 +115,7 @@ impl XtShellApp {
             ui.horizontal(|ui| {
                 if let Some(tab) = self.tabs.get(self.active) {
                     let (cols, rows) = tab.backend.size();
-                    ui.label(format!("{}x{} | {} 个标签", cols, rows, self.tabs.len()));
+                    ui.label(tf("{}x{} | {} 个标签", &[("", (cols).to_string()), ("", (rows).to_string()), ("", (self.tabs.len()).to_string())]));
                     if let Some(network) = &tab.network_status {
                         if !network.forwards.is_empty() {
                             let listening = network
@@ -132,16 +132,10 @@ impl XtShellApp {
                             if failed > 0 {
                                 ui.colored_label(
                                     network_state_color(NetworkState::Failed),
-                                    format!(
-                                        "转发 {listening}/{}（{failed} 失败）",
-                                        network.forwards.len()
-                                    ),
+                                    tf("转发 {listening}/{}（{failed} 失败）", &[("listening", (listening).to_string()), ("", (network.forwards.len()).to_string()), ("failed", (failed).to_string())]),
                                 );
                             } else {
-                                ui.label(format!(
-                                    "转发 {} 个（{listening} 监听）",
-                                    network.forwards.len()
-                                ));
+                                ui.label(tf("转发 {} 个（{listening} 监听）", &[("", (network.forwards.len()).to_string()), ("listening", (listening).to_string())]));
                             }
                         }
                         if let Some(socks5) = &network.socks5 {
@@ -157,7 +151,7 @@ impl XtShellApp {
                         }
                     }
                 } else {
-                    ui.label("无活动标签");
+                    ui.label(tr("无活动标签"));
                 }
             });
         });

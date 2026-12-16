@@ -92,7 +92,7 @@ impl XtShellApp {
                 let profiles = self.profiles.clone();
                 let parent_for_expand = parent.clone();
                 match self.rt.block_on(async move {
-                    profiles.lock().await.create_folder("新建目录", parent)
+                    profiles.lock().await.create_folder(tr("新建目录"), parent)
                 }) {
                     Ok(id) => {
                         log::info!("folder created: {id}");
@@ -101,7 +101,7 @@ impl XtShellApp {
                         }
                         self.status.clear();
                     }
-                    Err(err) => self.status = format!("新建目录失败: {err}"),
+                    Err(err) => self.status = tf("新建目录失败: {err}", &[("err", (err).to_string())]),
                 }
             }
             ProfileTreeAction::ToggleFolder(id) => {
@@ -133,7 +133,7 @@ impl XtShellApp {
                             .rename_folder(&id_for_task, &value_for_task)
                     }) {
                         Ok(()) => self.status.clear(),
-                        Err(err) => self.status = format!("重命名目录失败: {err}"),
+                        Err(err) => self.status = tf("重命名目录失败: {err}", &[("err", (err).to_string())]),
                     }
                 } else {
                     let profiles = self.profiles.clone();
@@ -147,7 +147,7 @@ impl XtShellApp {
                             .into_iter()
                             .find(|profile| profile.id == id_for_task)
                         else {
-                            return Err("档案不存在".to_string());
+                            return Err(tr("档案不存在").to_string());
                         };
                         let form = ProfileForm::from_view(&view);
                         let mut req = form.to_request()?;
@@ -159,7 +159,7 @@ impl XtShellApp {
                     });
                     match result {
                         Ok(()) => self.status.clear(),
-                        Err(err) => self.status = format!("重命名档案失败: {err}"),
+                        Err(err) => self.status = tf("重命名档案失败: {err}", &[("err", (err).to_string())]),
                     }
                 }
             }
@@ -170,7 +170,7 @@ impl XtShellApp {
                     .block_on(async move { profiles.lock().await.delete_folder(&id) })
                 {
                     Ok(()) => self.status.clear(),
-                    Err(err) => self.status = format!("删除目录失败: {err}"),
+                    Err(err) => self.status = tf("删除目录失败: {err}", &[("err", (err).to_string())]),
                 }
             }
             ProfileTreeAction::DeleteProfile(id) => self.delete_profile_by_id(id),
@@ -186,7 +186,7 @@ impl XtShellApp {
                         }
                         self.status.clear();
                     }
-                    Err(err) => self.status = format!("移动目录失败: {err}"),
+                    Err(err) => self.status = tf("移动目录失败: {err}", &[("err", (err).to_string())]),
                 }
             }
             ProfileTreeAction::MoveProfile { id, folder } => {
@@ -201,7 +201,7 @@ impl XtShellApp {
                         }
                         self.status.clear();
                     }
-                    Err(err) => self.status = format!("移动档案失败: {err}"),
+                    Err(err) => self.status = tf("移动档案失败: {err}", &[("err", (err).to_string())]),
                 }
             }
         }
@@ -236,7 +236,7 @@ impl XtShellApp {
             .show(ui, |ui| {
                 let rail_width = ui.available_width();
                 let collapse_label = if sidebar_collapsed { "»" } else { "«" };
-                let collapse_tip = if sidebar_collapsed { "展开侧栏" } else { "收起侧栏" };
+                let collapse_tip = if sidebar_collapsed { tr("展开侧栏") } else { tr("收起侧栏") };
                 if ui
                     .add_sized(
                         egui::vec2(rail_width, 30.0),
@@ -256,7 +256,7 @@ impl XtShellApp {
                 if sidebar_rail_tab(
                     ui,
                     "👤",
-                    "会话",
+                    tr("会话"),
                     sidebar_tab == SidebarTab::Sessions,
                     true,
                 ) {
@@ -295,17 +295,17 @@ impl XtShellApp {
                                 if !has_nodes {
                                     let hint = ui.selectable_label(
                                         false,
-                                        "右键新建目录，或在新建会话时选择保存",
+                                        tr("右键新建目录，或在新建会话时选择保存"),
                                     );
                                     hint.context_menu(|ui| {
                                         menu_popup_style(ui);
-                                        if context_menu_row(ui, "➕", "新建连接", false) {
+                                        if context_menu_row(ui, "➕", tr("新建连接"), false) {
                                             profile_action = Some(
                                                 ProfileTreeAction::NewConnection { folder: None },
                                             );
                                             ui.close();
                                         }
-                                        if context_menu_row(ui, "📁", "新建目录", false) {
+                                        if context_menu_row(ui, "📁", tr("新建目录"), false) {
                                             profile_action = Some(
                                                 ProfileTreeAction::NewFolder { parent: None },
                                             );
@@ -349,13 +349,13 @@ impl XtShellApp {
                                 }
                                 blank.context_menu(|ui| {
                                     menu_popup_style(ui);
-                                    if context_menu_row(ui, "➕", "新建连接", false) {
+                                    if context_menu_row(ui, "➕", tr("新建连接"), false) {
                                         profile_action = Some(
                                             ProfileTreeAction::NewConnection { folder: None },
                                         );
                                         ui.close();
                                     }
-                                    if context_menu_row(ui, "📁", "新建目录", false) {
+                                    if context_menu_row(ui, "📁", tr("新建目录"), false) {
                                         profile_action = Some(
                                             ProfileTreeAction::NewFolder { parent: None },
                                         );
@@ -366,7 +366,7 @@ impl XtShellApp {
                     }
                     SidebarTab::Sftp => {
                         if active_protocol != "ssh" {
-                            ui.label("当前会话不支持 SFTP（仅 SSH）");
+                            ui.label(tr("当前会话不支持 SFTP（仅 SSH）"));
                         } else if let Some(panel) = self.sftp.as_mut() {
                             let (action, input) = show_sftp_panel_ui(ui, panel);
                             if action.is_some() {
@@ -376,7 +376,7 @@ impl XtShellApp {
                                 sftp_input_request = input;
                             }
                         } else {
-                            ui.label("点击工具栏「SFTP」按钮连接");
+                            ui.label(tr("点击工具栏「SFTP」按钮连接"));
                         }
                     }
                 }
@@ -417,10 +417,10 @@ impl XtShellApp {
                             );
                         }
                         dialog_footer(ui, |ui| {
-                            if dialog_button(ui, "确定", true, true).clicked() {
+                            if dialog_button(ui, tr("确定"), true, true).clicked() {
                                 confirm = true;
                             }
-                            if dialog_button(ui, "取消", false, true).clicked() {
+                            if dialog_button(ui, tr("取消"), false, true).clicked() {
                                 cancel = true;
                             }
                         });
@@ -428,7 +428,7 @@ impl XtShellApp {
                 if confirm {
                     let value = dialog.value.trim().to_string();
                     if value.is_empty() {
-                        dialog.error = "名称不能为空".to_string();
+                        dialog.error = tr("名称不能为空").to_string();
                         dialog.focus_pending = true;
                         panel.input_dialog = Some(dialog);
                     } else {
@@ -598,19 +598,19 @@ fn show_profile_tree_ui(
             }
             response.context_menu(|ui| {
                 menu_popup_style(ui);
-                if context_menu_row(ui, "➕", "新建连接", false) {
+                if context_menu_row(ui, "➕", tr("新建连接"), false) {
                     *action = Some(ProfileTreeAction::NewConnection {
                         folder: Some(folder.id.clone()),
                     });
                     ui.close();
                 }
-                if context_menu_row(ui, "📁", "新建目录", false) {
+                if context_menu_row(ui, "📁", tr("新建目录"), false) {
                     *action = Some(ProfileTreeAction::NewFolder {
                         parent: Some(folder.id.clone()),
                     });
                     ui.close();
                 }
-                if context_menu_row(ui, "✏", "重命名", false) {
+                if context_menu_row(ui, "✏", tr("重命名"), false) {
                     *action = Some(ProfileTreeAction::StartRename {
                         folder: true,
                         id: folder.id.clone(),
@@ -618,7 +618,7 @@ fn show_profile_tree_ui(
                     });
                     ui.close();
                 }
-                if context_menu_row(ui, "🗑", "删除", true) {
+                if context_menu_row(ui, "🗑", tr("删除"), true) {
                     *action = Some(ProfileTreeAction::DeleteFolder(folder.id.clone()));
                     ui.close();
                 }
@@ -707,18 +707,18 @@ fn show_profile_tree_ui(
             }
             response.context_menu(|ui| {
                 menu_popup_style(ui);
-                if context_menu_row(ui, "🔌", "连接", false) {
+                if context_menu_row(ui, "🔌", tr("连接"), false) {
                     *action = Some(ProfileTreeAction::Launch {
                         id: profile.id.clone(),
                         name: profile.name.clone(),
                     });
                     ui.close();
                 }
-                if context_menu_row(ui, "✏", "编辑", false) {
+                if context_menu_row(ui, "✏", tr("编辑"), false) {
                     *action = Some(ProfileTreeAction::Edit(profile.clone()));
                     ui.close();
                 }
-                if context_menu_row(ui, "📝", "重命名", false) {
+                if context_menu_row(ui, "📝", tr("重命名"), false) {
                     *action = Some(ProfileTreeAction::StartRename {
                         folder: false,
                         id: profile.id.clone(),
@@ -726,7 +726,7 @@ fn show_profile_tree_ui(
                     });
                     ui.close();
                 }
-                if context_menu_row(ui, "🗑", "删除", true) {
+                if context_menu_row(ui, "🗑", tr("删除"), true) {
                     *action = Some(ProfileTreeAction::DeleteProfile(profile.id.clone()));
                     ui.close();
                 }

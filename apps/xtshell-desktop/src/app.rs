@@ -23,6 +23,7 @@ use xtshell_terminal::{
 
 
 mod dialogs;
+mod i18n;
 mod events;
 mod menu;
 mod profile_form;
@@ -35,6 +36,7 @@ mod theme;
 mod zmodem;
 
 use theme::{app_data_dir, configure_style, decoder_for_encoding, install_fonts, ToolbarIcons};
+use i18n::{set_language, tf, tr, Language};
 
 #[derive(Clone)]
 struct TerminalDefaults {
@@ -63,6 +65,7 @@ impl TerminalDefaults {
 #[serde(default)]
 struct AppSettings {
     theme: String,
+    language: String,
     font_family: String,
     font_size: u16,
     encoding: String,
@@ -76,6 +79,7 @@ impl Default for AppSettings {
         let defaults = TerminalDefaults::new();
         Self {
             theme: "light".to_string(),
+            language: "zh-CN".to_string(),
             font_family: defaults.font_family,
             font_size: defaults.font_size,
             encoding: defaults.encoding,
@@ -121,6 +125,9 @@ impl AppSettings {
         if self.theme != "dark" && self.theme != "light" {
             self.theme = "light".to_string();
         }
+        if self.language != "zh-CN" && self.language != "zh-TW" && self.language != "en" {
+            self.language = "zh-CN".to_string();
+        }
         self.font_size = self.font_size.clamp(8, 32);
         if !FONT_OPTIONS.iter().any(|(value, _)| *value == self.font_family) {
             self.font_family = FONT_OPTIONS[0].0.to_string();
@@ -165,6 +172,9 @@ enum AppAction {
     DefaultSettings,
     ThemeDark,
     ThemeLight,
+    LanguageZhCn,
+    LanguageZhTw,
+    LanguageEn,
     Sftp,
     Mcp,
     About,
@@ -197,6 +207,7 @@ pub struct XtShellApp {
     toolbar_icons: ToolbarIcons,
     loaded_terminal_fonts: HashSet<String>,
     app_theme: String,
+    language: Language,
     font_dialog: Option<FontDialogState>,
     encoding_dialog: Option<String>,
     appearance_dialog: Option<String>,
@@ -406,11 +417,11 @@ const PARITY_OPTIONS: [(&str, &str, bool); 5] = [
     ("Space", "Space（库暂不支持）", false),
 ];
 
-fn option_label(options: &[(&str, &str)], value: &str) -> String {
+fn option_label(options: &[(&str, &'static str)], value: &str) -> String {
     options
         .iter()
         .find(|(key, _)| *key == value)
-        .map(|(_, label)| (*label).to_string())
+        .map(|(_, label)| tr(label).to_string())
         .unwrap_or_else(|| value.to_string())
 }
 
@@ -577,9 +588,9 @@ impl ProfileForm {
         let name = if self.name.trim().is_empty() {
             match protocol.as_str() {
                 "ssh" | "telnet" => non_empty(&self.host)
-                    .ok_or_else(|| "会话名称或主机不能为空".to_string())?,
+                    .ok_or_else(|| tr("会话名称或主机不能为空").to_string())?,
                 "serial" => non_empty(&self.serial_port)
-                    .ok_or_else(|| "会话名称或串口不能为空".to_string())?,
+                    .ok_or_else(|| tr("会话名称或串口不能为空").to_string())?,
                 "local" => non_empty(&self.shell)
                     .map(|shell| {
                         std::path::Path::new(&shell)
@@ -587,8 +598,8 @@ impl ProfileForm {
                             .map(|name| name.to_string_lossy().into_owned())
                             .unwrap_or(shell)
                     })
-                    .unwrap_or_else(|| "本地 Shell".to_string()),
-                _ => "会话".to_string(),
+                    .unwrap_or_else(|| tr("本地 Shell").to_string()),
+                _ => tr("会话").to_string(),
             }
         } else {
             self.name.trim().to_string()
@@ -603,7 +614,7 @@ impl ProfileForm {
         match protocol.as_str() {
             "ssh" | "telnet" => {
                 let host =
-                    non_empty(&self.host).ok_or_else(|| "主机不能为空".to_string())?;
+                    non_empty(&self.host).ok_or_else(|| tr("主机不能为空").to_string())?;
                 let default_port = if protocol == "ssh" { 22 } else { 23 };
                 let port: u16 = if self.port.trim().is_empty() {
                     default_port
@@ -611,10 +622,10 @@ impl ProfileForm {
                     self.port
                         .trim()
                         .parse()
-                        .map_err(|_| format!("端口无效: {}", self.port))?
+                        .map_err(|_| tf("端口无效: {}", &[("", (self.port).to_string())]))?
                 };
                 if port == 0 {
-                    return Err("端口不能为 0".to_string());
+                    return Err(tr("端口不能为 0").to_string());
                 }
                 req.host = Some(host);
                 req.port = Some(port);
@@ -629,7 +640,7 @@ impl ProfileForm {
                     if auth_mode == "key" {
                         req.private_key = Some(
                             non_empty(&self.private_key)
-                                .ok_or_else(|| "私钥路径不能为空".to_string())?,
+                                .ok_or_else(|| tr("私钥路径不能为空").to_string())?,
                         );
                         req.private_key_passphrase = non_empty(&self.passphrase);
                         req.password = None;
@@ -648,7 +659,7 @@ impl ProfileForm {
             "serial" => {
                 req.serial_port = Some(
                     non_empty(&self.serial_port)
-                        .ok_or_else(|| "串口不能为空".to_string())?,
+                        .ok_or_else(|| tr("串口不能为空").to_string())?,
                 );
                 let baud: u32 = if self.baud_rate.trim().is_empty() {
                     9600
@@ -656,7 +667,7 @@ impl ProfileForm {
                     self.baud_rate
                         .trim()
                         .parse()
-                        .map_err(|_| format!("波特率无效: {}", self.baud_rate))?
+                        .map_err(|_| tf("波特率无效: {}", &[("", (self.baud_rate).to_string())]))?
                 };
                 let data_bits: u8 = if self.data_bits.trim().is_empty() {
                     8
@@ -664,7 +675,7 @@ impl ProfileForm {
                     self.data_bits
                         .trim()
                         .parse()
-                        .map_err(|_| format!("数据位无效: {}", self.data_bits))?
+                        .map_err(|_| tf("数据位无效: {}", &[("", (self.data_bits).to_string())]))?
                 };
                 let stop_bits: u8 = if self.stop_bits.trim().is_empty() {
                     1
@@ -672,7 +683,7 @@ impl ProfileForm {
                     self.stop_bits
                         .trim()
                         .parse()
-                        .map_err(|_| format!("停止位无效: {}", self.stop_bits))?
+                        .map_err(|_| tf("停止位无效: {}", &[("", (self.stop_bits).to_string())]))?
                 };
                 req.baud_rate = Some(baud);
                 req.data_bits = Some(data_bits);
@@ -686,7 +697,7 @@ impl ProfileForm {
                 req.shell_args = shell.as_ref().and_then(|_| non_empty(&self.shell_args));
                 req.shell = shell;
             }
-            other => return Err(format!("不支持的协议: {other}")),
+            other => return Err(tf("不支持的协议: {other}", &[("other", (other).to_string())])),
         }
         let font_size = self
             .font_size
@@ -753,7 +764,7 @@ impl SftpPanel {
             path: path.clone(),
             path_input: path,
             entries: Vec::new(),
-            status: "正在连接…".to_string(),
+            status: tr("正在连接…").to_string(),
             progress: String::new(),
             input_dialog: None,
         }
@@ -923,6 +934,8 @@ impl XtShellApp {
         }
         let mut settings = AppSettings::load(&data_dir);
         settings.normalize();
+        let language = Language::from_code(&settings.language);
+        set_language(language);
         cc.egui_ctx.set_visuals(if settings.theme == "dark" {
             egui::Visuals::dark()
         } else {
@@ -1045,6 +1058,7 @@ impl XtShellApp {
             toolbar_icons: ToolbarIcons::load(&cc.egui_ctx),
             loaded_terminal_fonts,
             app_theme: settings.theme.clone(),
+            language,
             font_dialog: None,
             encoding_dialog: None,
             appearance_dialog: None,
@@ -1066,7 +1080,7 @@ impl XtShellApp {
         // 2.0 自动化/调试 hook: pre-launch a saved profile when set.
         if let Ok(profile_id) = std::env::var("XTSHELL_PROFILE_ID") {
             if !profile_id.trim().is_empty() {
-                app.add_profile_tab(&cc.egui_ctx, profile_id, "档案会话".to_string());
+                app.add_profile_tab(&cc.egui_ctx, profile_id, tr("档案会话").to_string());
             }
         }
         // 2.0 自动化/调试 hook: open the profile/new-session forms for UI checks.
@@ -1161,7 +1175,7 @@ impl XtShellApp {
                 .sessions
                 .into_iter()
                 .find(|profile| profile.id == id)
-                .ok_or_else(|| "档案不存在".to_string())?;
+                .ok_or_else(|| tr("档案不存在").to_string())?;
             let mut req = ProfileForm::from_view(&view).to_request()?;
             mutate(&mut req);
             store

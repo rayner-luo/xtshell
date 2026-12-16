@@ -36,6 +36,9 @@ cargo run --bin xtshell2
 
 当前已在 2.0 上验证/实现:
 
+- 多语言界面：设置 → 语言 支持简体中文（zh-CN，默认）、繁體中文（zh-TW）和 English（en），选择后立即生效并写入
+  settings.json 的 language 字段；主菜单/工具栏提示、侧栏、终端标签栏、各类对话框、档案表单、SFTP 右键菜单和提示、
+  ZMODEM 提示与应用状态消息均通过 i18n.rs 内嵌翻译表本地化（繁体由 OpenCC 转换生成）；新增语言图标资源 language.png。
 - 下拉菜单图标：文件/编辑/会话/设置/工具/帮助菜单及主题子菜单全部使用 1.0 SVG 线性图标纹理（新增加
   exit/about/palette/theme/forward 透明 PNG 资源），按 1.0 的浅/深色 icon-accent、accent、accent-blue、danger 着色。
 - 右键菜单与工具栏：左侧会话树右键菜单去掉快捷键占位列（固定 148px，仅图标+文字），SFTP 目录/文件右键菜单

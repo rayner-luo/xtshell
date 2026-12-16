@@ -43,7 +43,7 @@ impl XtShellApp {
 
     pub(super) fn add_local_tab(&mut self, ctx: &egui::Context) {
         self.local_count += 1;
-        let title = format!("本地 Shell {}", self.local_count);
+        let title = tf("本地 Shell {}", &[("", (self.local_count).to_string())]);
         let shell = if self.defaults.local_shell.trim().is_empty() {
             None
         } else {
@@ -111,7 +111,7 @@ impl XtShellApp {
                         .map(|name| name.to_string_lossy().into_owned())
                         .unwrap_or_else(|| shell.to_string())
                 })
-                .unwrap_or_else(|| "本地 Shell".to_string()),
+                .unwrap_or_else(|| tr("本地 Shell").to_string()),
             other => other.to_string(),
         };
         let profiles = self.profiles.clone();
@@ -121,7 +121,7 @@ impl XtShellApp {
             .block_on(async move { profiles.lock().await.upsert_session(req_for_save) })
         {
             let mut form = form;
-            form.error = format!("保存档案失败: {err}");
+            form.error = tf("保存档案失败: {err}", &[("err", (err).to_string())]);
             self.profile_form = Some(form);
             return;
         }
@@ -193,7 +193,7 @@ impl XtShellApp {
                 self.status.clear();
             }
             Err(err) => {
-                self.status = format!("启动档案失败: {err}");
+                self.status = tf("启动档案失败: {err}", &[("err", (err).to_string())]);
                 log::error!("{}", self.status);
             }
         }
@@ -245,7 +245,7 @@ impl XtShellApp {
         match result {
             Ok(id) => {
                 log::info!("profile saved: {id}");
-                self.status = format!("档案已保存: {id}");
+                self.status = tf("档案已保存: {id}", &[("id", (id).to_string())]);
                 self.profile_form = None;
                 if let Some(folder) = folder {
                     self.expanded_folders.insert(folder);
@@ -253,7 +253,7 @@ impl XtShellApp {
             }
             Err(err) => {
                 let mut form = form;
-                form.error = format!("保存失败: {err}");
+                form.error = tf("保存失败: {err}", &[("err", (err).to_string())]);
                 self.profile_form = Some(form);
             }
         }
@@ -267,10 +267,10 @@ impl XtShellApp {
             .block_on(async move { profiles.lock().await.delete_session(&wanted) });
         match result {
             Ok(()) => {
-                self.status = "档案已删除".to_string();
+                self.status = tr("档案已删除").to_string();
             }
             Err(err) => {
-                self.status = format!("删除档案失败: {err}");
+                self.status = tf("删除档案失败: {err}", &[("err", (err).to_string())]);
             }
         }
     }
@@ -317,11 +317,11 @@ impl XtShellApp {
 
     pub(super) fn reconnect_active(&mut self, ctx: &egui::Context) {
         let Some(tab) = self.tabs.get(self.active) else {
-            self.status = "没有活动会话".to_string();
+            self.status = tr("没有活动会话").to_string();
             return;
         };
         if !tab.closed {
-            self.status = "当前会话未断开".to_string();
+            self.status = tr("当前会话未断开").to_string();
             return;
         }
         let active_index = self.active.min(self.tabs.len() - 1);
@@ -348,7 +348,7 @@ impl XtShellApp {
         let config = match config {
             Ok(config) => config,
             Err(err) => {
-                self.status = format!("重连失败: {err}");
+                self.status = tf("重连失败: {err}", &[("err", (err).to_string())]);
                 return;
             }
         };
@@ -377,7 +377,7 @@ impl XtShellApp {
 
     pub(super) fn toggle_session_log(&mut self) {
         let Some(tab) = self.tabs.get(self.active) else {
-            self.status = "没有活动会话".to_string();
+            self.status = tr("没有活动会话").to_string();
             return;
         };
         let session_id = tab.session_id.clone();
@@ -398,17 +398,17 @@ impl XtShellApp {
                         tab.recording = false;
                         tab.log_path = None;
                     }
-                    self.status = format!("会话日志已保存: {path}");
+                    self.status = tf("会话日志已保存: {path}", &[("path", (path).to_string())]);
                 }
-                Err(err) => self.status = format!("停止日志失败: {err}"),
+                Err(err) => self.status = tf("停止日志失败: {err}", &[("err", (err).to_string())]),
             }
             return;
         }
         let default_name = format!("{}.txt", chrono::Local::now().format("%Y%m%d%H%M%S"));
         let Some(path) = rfd::FileDialog::new()
-            .set_title("保存会话日志")
+            .set_title(tr("保存会话日志"))
             .set_file_name(&default_name)
-            .add_filter("文本日志", &["txt", "log"])
+            .add_filter(tr("文本日志"), &["txt", "log"])
             .save_file()
         else {
             return;
@@ -431,9 +431,9 @@ impl XtShellApp {
                     tab.recording = true;
                     tab.log_path = Some(saved.clone());
                 }
-                self.status = format!("记录会话日志: {saved}");
+                self.status = tf("记录会话日志: {saved}", &[("saved", (saved).to_string())]);
             }
-            Err(err) => self.status = format!("开始记录日志失败: {err}"),
+            Err(err) => self.status = tf("开始记录日志失败: {err}", &[("err", (err).to_string())]),
         }
     }
 
@@ -443,7 +443,7 @@ impl XtShellApp {
         };
         let text = tab.backend.selectable_content();
         if text.is_empty() {
-            self.status = "没有选中内容".to_string();
+            self.status = tr("没有选中内容").to_string();
             return;
         }
         ctx.copy_text(text);
@@ -468,7 +468,7 @@ impl XtShellApp {
                     self.status.clear();
                 }
             }
-            Err(err) => self.status = format!("读取剪贴板失败: {err}"),
+            Err(err) => self.status = tf("读取剪贴板失败: {err}", &[("err", (err).to_string())]),
         }
     }
 }

@@ -9,7 +9,7 @@ impl XtShellApp {
             PathBuf::from(dir.trim())
         };
         if let Err(err) = std::fs::create_dir_all(&dir_path) {
-            self.status = format!("创建接收目录失败: {err}");
+            self.status = tf("创建接收目录失败: {err}", &[("err", (err).to_string())]);
             return;
         }
         let sid = session_id.to_string();
@@ -28,16 +28,16 @@ impl XtShellApp {
         };
         match result {
             Ok(()) => {
-                self.zmodem_status = format!("ZMODEM 接收已开始 -> {}", dir_path.display());
+                self.zmodem_status = tf("ZMODEM 接收已开始 -> {}", &[("", (dir_path.display()).to_string())]);
                 self.status.clear();
             }
-            Err(err) => self.status = format!("ZMODEM 接收失败: {err}"),
+            Err(err) => self.status = tf("ZMODEM 接收失败: {err}", &[("err", (err).to_string())]),
         }
     }
 
     pub(super) fn start_zmodem_sender(&mut self, session_id: &str, paths: Vec<String>) {
         if paths.is_empty() {
-            self.status = "ZMODEM 发送路径为空".to_string();
+            self.status = tr("ZMODEM 发送路径为空").to_string();
             return;
         }
         let sid = session_id.to_string();
@@ -55,10 +55,10 @@ impl XtShellApp {
         };
         match result {
             Ok(()) => {
-                self.zmodem_status = "ZMODEM 发送已开始".to_string();
+                self.zmodem_status = tr("ZMODEM 发送已开始").to_string();
                 self.status.clear();
             }
-            Err(err) => self.status = format!("ZMODEM 发送失败: {err}"),
+            Err(err) => self.status = tf("ZMODEM 发送失败: {err}", &[("err", (err).to_string())]),
         }
     }
 
@@ -101,7 +101,7 @@ impl XtShellApp {
         self.rt.spawn(async move {
             xtshell_core::zmodem::cancel_transfer(&*events, mgr, &zmodem, &session_id).await;
             let _ = tx.send(CoreEvent::ZmodemNotice {
-                message: "ZMODEM 已取消".to_string(),
+                message: tr("ZMODEM 已取消").to_string(),
             });
             ctx.request_repaint();
         });
@@ -113,8 +113,8 @@ impl XtShellApp {
         self.rt.spawn(async move {
             let result = xtshell_core::zmodem::resolve_conflict(&temp, &dest, choice).await;
             let message = match result {
-                Ok(()) => format!("ZMODEM 冲突已处理: {choice}"),
-                Err(err) => format!("ZMODEM 冲突处理失败: {err}"),
+                Ok(()) => tf("ZMODEM 冲突已处理: {choice}", &[("choice", (choice).to_string())]),
+                Err(err) => tf("ZMODEM 冲突处理失败: {err}", &[("err", (err).to_string())]),
             };
             let _ = tx.send(CoreEvent::ZmodemNotice { message });
             ctx.request_repaint();
@@ -134,30 +134,30 @@ impl XtShellApp {
                 .open(&mut open)
                 .show(ctx, |ui| match &mut prompt {
                     ZmodemPrompt::Request { .. } => {
-                        ui.label("检测到 ZMODEM 会话，方向未知。");
+                        ui.label(tr("检测到 ZMODEM 会话，方向未知。"));
                         dialog_footer(ui, |ui| {
-                            if dialog_button(ui, "接收（选择目录）", true, true).clicked() {
+                            if dialog_button(ui, tr("接收（选择目录）"), true, true).clicked() {
                                 action = Some(ZmodemUiAction::ChooseDir);
                             }
-                            if dialog_button(ui, "发送（选择文件）", false, true).clicked() {
+                            if dialog_button(ui, tr("发送（选择文件）"), false, true).clicked() {
                                 action = Some(ZmodemUiAction::ChooseFiles);
                             }
-                            if dialog_button(ui, "取消", false, true).clicked() {
+                            if dialog_button(ui, tr("取消"), false, true).clicked() {
                                 action = Some(ZmodemUiAction::Cancel);
                             }
                         });
                     }
                     ZmodemPrompt::Conflict { name, dest, size, .. } => {
-                        ui.label(format!("接收文件冲突: {name}（{size} 字节）"));
-                        ui.label(format!("目标: {dest}"));
+                        ui.label(tf("接收文件冲突: {name}（{size} 字节）", &[("name", (name).to_string()), ("size", (size).to_string())]));
+                        ui.label(tf("目标: {dest}", &[("dest", (dest).to_string())]));
                         dialog_footer(ui, |ui| {
-                            if dialog_button(ui, "覆盖", true, true).clicked() {
+                            if dialog_button(ui, tr("覆盖"), true, true).clicked() {
                                 action = Some(ZmodemUiAction::Conflict("overwrite"));
                             }
-                            if dialog_button(ui, "重命名", false, true).clicked() {
+                            if dialog_button(ui, tr("重命名"), false, true).clicked() {
                                 action = Some(ZmodemUiAction::Conflict("rename"));
                             }
-                            if dialog_button(ui, "跳过", false, true).clicked() {
+                            if dialog_button(ui, tr("跳过"), false, true).clicked() {
                                 action = Some(ZmodemUiAction::Conflict("skip"));
                             }
                         });

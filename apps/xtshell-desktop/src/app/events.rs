@@ -147,7 +147,7 @@ impl XtShellApp {
                         if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
                             tab.closed = true;
                             tab.connected = false;
-                            tab.status = Some("连接已断开".to_string());
+                            tab.status = Some(tr("连接已断开").to_string());
                             if let Some(network) = tab.network_status.as_mut() {
                                 network.mark_stopped();
                             }
@@ -168,7 +168,7 @@ impl XtShellApp {
                     message,
                 } => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
-                        tab.status = Some(format!("认证失败: {message}"));
+                        tab.status = Some(tf("认证失败: {message}", &[("message", (message).to_string())]));
                     }
                     if !profile_id.is_empty() {
                         let name = self.profile_name_by_id(&profile_id);
@@ -198,7 +198,7 @@ impl XtShellApp {
                             panel.path_input = panel.path.clone();
                             if let Some(error) = error {
                                 panel.entries.clear();
-                                panel.status = format!("SFTP 错误: {error}");
+                                panel.status = tf("SFTP 错误: {error}", &[("error", (error).to_string())]);
                             } else {
                                 panel.entries = entries;
                                 panel.status.clear();
@@ -235,7 +235,7 @@ impl XtShellApp {
                     self.zmodem_status = format!("ZMODEM {kind}: {name} {done}/{total}");
                 }
                 CoreEvent::ZmodemConflict { session_id, temp, name, dest, size } => {
-                    self.zmodem_status = format!("ZMODEM 冲突: {name}");
+                    self.zmodem_status = tf("ZMODEM 冲突: {name}", &[("name", (name).to_string())]);
                     self.zmodem_prompts.push(ZmodemPrompt::Conflict {
                         session_id,
                         temp,

@@ -4,6 +4,7 @@ impl XtShellApp {
     pub(super) fn save_settings(&self) {
         let settings = AppSettings {
             theme: self.app_theme.clone(),
+            language: self.language.code().to_string(),
             font_family: self.defaults.font_family.clone(),
             font_size: self.defaults.font_size,
             encoding: self.defaults.encoding.clone(),
@@ -16,7 +17,7 @@ impl XtShellApp {
 
     pub(super) fn apply_font_dialog(&mut self, font_family: &str, font_size: u16) -> Result<(), String> {
         let Some(index) = self.active_tab_index() else {
-            return Err("没有活动会话".to_string());
+            return Err(tr("没有活动会话").to_string());
         };
         let profile_id = {
             let tab = &mut self.tabs[index];
@@ -37,7 +38,7 @@ impl XtShellApp {
 
     pub(super) fn apply_encoding_dialog(&mut self, encoding: &str) -> Result<(), String> {
         let Some(index) = self.active_tab_index() else {
-            return Err("没有活动会话".to_string());
+            return Err(tr("没有活动会话").to_string());
         };
         let profile_id = {
             let tab = &mut self.tabs[index];
@@ -59,7 +60,7 @@ impl XtShellApp {
 
     pub(super) fn apply_appearance_dialog(&mut self, color_scheme: &str) -> Result<(), String> {
         let Some(index) = self.active_tab_index() else {
-            return Err("没有活动会话".to_string());
+            return Err(tr("没有活动会话").to_string());
         };
         let profile_id = {
             let tab = &mut self.tabs[index];

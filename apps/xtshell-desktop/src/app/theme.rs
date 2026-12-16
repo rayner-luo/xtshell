@@ -21,6 +21,7 @@ pub(super) struct ToolbarIcons {
     pub palette: egui::TextureHandle,
     pub theme: egui::TextureHandle,
     pub forward: egui::TextureHandle,
+    pub language: egui::TextureHandle,
 }
 
 impl ToolbarIcons {
@@ -72,6 +73,11 @@ impl ToolbarIcons {
                 ctx,
                 "menu-forward",
                 include_bytes!("toolbar_icons/forward.png"),
+            ),
+            language: load_icon(
+                ctx,
+                "menu-language",
+                include_bytes!("toolbar_icons/language.png"),
             ),
         }
     }
@@ -304,10 +310,10 @@ pub(super) fn terminal_font_family(value: &str, loaded: &HashSet<String>) -> egu
 
 pub(super) fn network_state_label(state: NetworkState) -> &'static str {
     match state {
-        NetworkState::Starting => "启动中",
-        NetworkState::Listening => "监听中",
-        NetworkState::Failed => "失败",
-        NetworkState::Stopped => "已停止",
+        NetworkState::Starting => tr("启动中"),
+        NetworkState::Listening => tr("监听中"),
+        NetworkState::Failed => tr("失败"),
+        NetworkState::Stopped => tr("已停止"),
     }
 }
 
