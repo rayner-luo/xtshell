@@ -42,7 +42,8 @@ Verified in this POC:
 - Microsoft Pinyin on Windows: inline preedit overlay + candidate window observed; Enter committed
   composition text to the SSH session (mock server received `ABC` + CR).
 - Profile launch via core `launch_from_profile` (visual check: a saved local profile opens a second tab).
-- Profile editor dialog: `档案…` now lists profiles with 启动/编辑/删除 and 新建档案…; the form covers name,
+- Profile editor dialog: `档案…` now lists profiles with double-click connect and a right-click menu
+  (连接/编辑/删除) plus 新建档案…; the form covers name,
   protocol (ssh/telnet/serial/local), host/port/user/password, remember-password (a blank password preserves a
   stored secret), SSH private key + passphrase, serial settings, local shell + args, terminal appearance
   (encoding/font/size/color) and SSH forward/SOCKS5 settings, preserving folder on edit. Creating a local profile
@@ -50,19 +51,23 @@ Verified in this POC:
   but were not separately clicked through.
 - 1.0 component-type parity for the session/profile form: 常规/终端/转发 tabs; protocol, serial port/baud/data
   bits/stop bits/parity, encoding/font/color are ComboBox dropdowns; SSH auth mode is a 密码/私钥 segment toggle
-  with conditional fields; remember-password is a checkbox with the 1.0 wording; local Shell/args are inputs;
-  SOCKS5 is a checkbox + port; port forwarding is a table with + 添加/✕. New-profile defaults match 1.0 (ssh,
-  remember-password off, utf-8, dark, 13px). The manual SSH dialog uses the same auth segment and conditional
-  fields. Verified visually on Windows (new-session form and SSH dialog).
+  with conditional fields; remember-password is a checkbox with the 1.0 wording; local Shell/args are inputs
+  with 浏览…/清除 buttons (native file picker via rfd); SOCKS5 is a checkbox + port; port forwarding is a table
+  with + 添加/✕. New-profile defaults match 1.0 (ssh, remember-password off, utf-8, dark, 13px). The manual SSH
+  dialog uses the same auth segment and conditional fields. Verified visually on Windows (new-session form and
+  SSH dialog).
 - Credential re-entry: a profile launched without a stored credential raises `SSH 认证失败` with the profile name
   and error; entering the password and pressing 重试 opens a new connected SSH tab (mock server logged auth ok,
   PTY and window-change; tab titled `SSH 档案 <name>`).
 - Keyboard focus fix: the terminal only takes focus when clicked/new tab, instead of surrendering/stealing
   focus every frame; dialog and panel text fields keep keyboard focus (verified by pasting paths into SFTP fields).
-- SFTP side panel E2E verified against a local Node ssh2 SFTP server: connect/list root, enter `/docs`,
-  mkdir `newdir`, upload a 19-byte local file (server file matches), download it back (byte-identical),
-  with progress/status events updating the panel. A non-SSH session reports the expected error.
-  Delete/rename UI is not wired yet.
+- SFTP side panel uses 1.0 interaction types: read-only path label; entry list with double-click directories
+  and a `..` parent row; right-click an entry name for 下载/重命名/删除; right-click the path or size area for
+  上传文件…/新建目录; in-app input dialog for new directory/rename; native file pickers (rfd) for upload/download.
+  Delete/rename are wired to core SFTP. E2E verified against a local Node ssh2 SFTP server: listing, and renaming
+  `/docs` to `/docs2` through the right-click + input dialog (server logged the rename and refreshed the list).
+  The context menu and input dialog were visually checked on Windows. A non-SSH session reports the expected error.
+  Upload/download native pickers compile for Windows; their dialogs were not automated.
 - ZMODEM dialogs: ask-dir, ask-files, unknown-direction and conflict prompts are wired to core ZMODEM.
   A mock SSH server injects a ZRQINIT needle: the POC shows the unknown-direction prompt, and choosing
   receive opens the directory prompt.
@@ -73,12 +78,9 @@ Verified in this POC:
 
 Not yet done / remaining:
 
-- UI interaction parity still to do: the SFTP panel uses POC inline path/upload/download fields instead of
-  1.0's read-only path label, double-click list, right-click context menus, input dialogs and native file
-  pickers; the profile list is still a dialog with row buttons instead of the 1.0 sidebar tree with
-  double-click/context-menu actions; the manual SSH dialog has no 终端/转发 tabs; the profile editor lacks the
-  1.0 Shell browse/clear buttons.
-- SFTP delete/rename UI.
+- UI interaction parity remaining: the profile list is still a POC "会话档案" dialog rather than 1.0's sidebar
+  tree (no folders, drag/drop, or inline profile rename); the manual SSH dialog has no 终端/转发 tabs; SFTP
+  upload/download native file dialogs were not automated.
 - ZMODEM send-direction / conflict-resolution / cancelled-transfer end-to-end tests.
 - Manual host-key prompt accept/reject button test (auto-accept path verified).
 - Linux fcitx/ibus IME verification; Windows clipboard copy/paste automation; release throughput benchmarks;
