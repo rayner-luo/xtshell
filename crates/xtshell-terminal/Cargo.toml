@@ -3,7 +3,7 @@ name = "xtshell-terminal"
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-description = "egui terminal widget for xtshell 2.0 (POC fork of egui_term)"
+description = "egui terminal widget for xtshell 2.0 (fork of egui_term)"
 publish = false
 
 [dependencies]

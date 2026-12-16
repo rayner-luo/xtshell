@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
+use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -42,6 +44,84 @@ impl TerminalDefaults {
     }
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct AppSettings {
+    theme: String,
+    font_family: String,
+    font_size: u16,
+    encoding: String,
+    color_scheme: String,
+    local_shell: String,
+    local_shell_args: String,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        let defaults = TerminalDefaults::new();
+        Self {
+            theme: "light".to_string(),
+            font_family: defaults.font_family,
+            font_size: defaults.font_size,
+            encoding: defaults.encoding,
+            color_scheme: defaults.color_scheme,
+            local_shell: defaults.local_shell,
+            local_shell_args: defaults.local_shell_args,
+        }
+    }
+}
+
+impl AppSettings {
+    fn load(dir: &std::path::Path) -> Self {
+        let path = dir.join("settings.json");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str(text.trim_start_matches('\u{feff}')) {
+                Ok(settings) => settings,
+                Err(err) => {
+                    log::warn!("解析 {} 失败，使用默认设置: {err}", path.display());
+                    Self::default()
+                }
+            },
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(err) => {
+                log::warn!("读取 {} 失败，使用默认设置: {err}", path.display());
+                Self::default()
+            }
+        }
+    }
+
+    fn save(&self, dir: &std::path::Path) {
+        let path = dir.join("settings.json");
+        match serde_json::to_string_pretty(self) {
+            Ok(text) => {
+                if let Err(err) = std::fs::write(&path, text) {
+                    log::warn!("保存 {} 失败: {err}", path.display());
+                }
+            }
+            Err(err) => log::warn!("序列化设置失败: {err}"),
+        }
+    }
+
+    fn normalize(&mut self) {
+        if self.theme != "dark" && self.theme != "light" {
+            self.theme = "light".to_string();
+        }
+        self.font_size = self.font_size.clamp(8, 32);
+        if !FONT_OPTIONS.iter().any(|(value, _)| *value == self.font_family) {
+            self.font_family = FONT_OPTIONS[0].0.to_string();
+        }
+        if !ENCODING_OPTIONS.iter().any(|(value, _)| *value == self.encoding) {
+            self.encoding = "utf-8".to_string();
+        }
+        if !COLOR_SCHEME_OPTIONS
+            .iter()
+            .any(|(value, _)| *value == self.color_scheme)
+        {
+            self.color_scheme = "dark".to_string();
+        }
+    }
+}
+
 struct FontDialogState {
     font_family: String,
     font_size: String,
@@ -77,7 +157,7 @@ enum AppAction {
     ToggleSessionLog,
 }
 
-pub struct PocApp {
+pub struct XtShellApp {
     rt: tokio::runtime::Runtime,
     core: Arc<CoreRuntime>,
     mgr: SharedManager,
@@ -105,6 +185,8 @@ pub struct PocApp {
     defaults_dialog: Option<DefaultsDialogState>,
     about_dialog: bool,
     mcp_dialog: bool,
+    mcp_ready: Arc<AtomicBool>,
+    mcp_port: u16,
     log_dialog: bool,
     profile_form: Option<ProfileForm>,
     auth_retry: Option<AuthRetry>,
@@ -923,17 +1005,23 @@ impl Tab {
     }
 }
 
-impl PocApp {
+impl XtShellApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let loaded_terminal_fonts = install_fonts(&cc.egui_ctx);
-        cc.egui_ctx.set_visuals(egui::Visuals::light());
 
-        let data_dir = poc_data_dir();
+        let data_dir = app_data_dir();
         if let Err(err) = std::fs::create_dir_all(&data_dir) {
-            log::warn!("创建 POC 数据目录失败 {}: {err}", data_dir.display());
+            log::warn!("创建 2.0 数据目录失败 {}: {err}", data_dir.display());
         }
+        let mut settings = AppSettings::load(&data_dir);
+        settings.normalize();
+        cc.egui_ctx.set_visuals(if settings.theme == "dark" {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        });
         xtshell_core::applog::init(&data_dir);
-        log::info!("POC 数据目录: {}", data_dir.display());
+        log::info!("2.0 数据目录: {}", data_dir.display());
 
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -954,12 +1042,41 @@ impl PocApp {
             Err(err) => {
                 log::warn!("档案存储加载失败 {err}，改用临时目录");
                 let fallback = std::env::temp_dir()
-                    .join(format!("xtshell-poc-profiles-{}", std::process::id()));
+                    .join(format!("xtshell-fallback-profiles-{}", std::process::id()));
                 Arc::new(tokio::sync::Mutex::new(
                     ProfileStore::open(&fallback).expect("fallback profile store"),
                 ))
             }
         };
+
+        let mcp_port = std::env::var("XTSHELL_MCP_PORT")
+            .ok()
+            .and_then(|value| value.parse::<u16>().ok())
+            .unwrap_or(9567);
+        let mcp_ready = Arc::new(AtomicBool::new(false));
+        {
+            let mcp_mgr = mgr.clone();
+            let mcp_profiles = profiles.clone();
+            let mcp_core = core.clone();
+            let ready = mcp_ready.clone();
+            rt.spawn(async move {
+                if let Err(err) = crate::mcp::serve_mcp(
+                    mcp_mgr,
+                    mcp_profiles,
+                    mcp_core,
+                    mcp_port,
+                    ready.clone(),
+                )
+                .await
+                {
+                    ready.store(false, Ordering::SeqCst);
+                    log::error!("MCP 服务启动失败 (端口 {mcp_port}): {err}");
+                    xtshell_core::applog::error(&format!(
+                        "MCP 服务启动失败 (端口 {mcp_port}): {err}"
+                    ));
+                }
+            });
+        }
 
         let (req_tx, mut req_rx) = tokio::sync::mpsc::unbounded_channel::<UiRequest>();
         let req_mgr = mgr.clone();
@@ -1007,15 +1124,24 @@ impl PocApp {
             sidebar_collapsed: false,
             expanded_folders: HashSet::new(),
             sidebar_edit: None,
-            defaults: TerminalDefaults::new(),
+            defaults: TerminalDefaults {
+                font_family: settings.font_family.clone(),
+                font_size: settings.font_size,
+                encoding: settings.encoding.clone(),
+                color_scheme: settings.color_scheme.clone(),
+                local_shell: settings.local_shell.clone(),
+                local_shell_args: settings.local_shell_args.clone(),
+            },
             loaded_terminal_fonts,
-            app_theme: "light".to_string(),
+            app_theme: settings.theme.clone(),
             font_dialog: None,
             encoding_dialog: None,
             appearance_dialog: None,
             defaults_dialog: None,
             about_dialog: false,
             mcp_dialog: false,
+            mcp_ready,
+            mcp_port,
             log_dialog: false,
             profile_form: None,
             auth_retry: None,
@@ -1025,21 +1151,21 @@ impl PocApp {
             zmodem_status: String::new(),
         };
         app.add_local_tab(&cc.egui_ctx);
-        // POC automation hook: pre-launch a saved profile when set.
-        if let Ok(profile_id) = std::env::var("POC_PROFILE_ID") {
+        // 2.0 自动化/调试 hook: pre-launch a saved profile when set.
+        if let Ok(profile_id) = std::env::var("XTSHELL_PROFILE_ID") {
             if !profile_id.trim().is_empty() {
                 app.add_profile_tab(&cc.egui_ctx, profile_id, "档案会话".to_string());
             }
         }
-        // POC automation hook: open the profile/new-session forms for UI checks.
-        if std::env::var("POC_PROFILE_FORM").is_ok() {
+        // 2.0 自动化/调试 hook: open the profile/new-session forms for UI checks.
+        if std::env::var("XTSHELL_PROFILE_FORM").is_ok() {
             app.profile_form = Some(ProfileForm::new());
         }
-        if std::env::var("POC_NEW_SESSION_FORM").is_ok() {
+        if std::env::var("XTSHELL_NEW_SESSION_FORM").is_ok() {
             let form = app.new_connect_form(None);
             app.profile_form = Some(form);
         }
-        if let Ok(dialog) = std::env::var("POC_OPEN_DIALOG") {
+        if let Ok(dialog) = std::env::var("XTSHELL_OPEN_DIALOG") {
             match dialog.trim() {
                 "font" => {
                     app.font_dialog = Some(FontDialogState {
@@ -1074,14 +1200,14 @@ impl PocApp {
                 _ => {}
             }
         }
-        // POC automation hook: pre-connect one SSH tab when env vars are set.
-        if let Ok(host) = std::env::var("POC_SSH_HOST") {
-            let port = std::env::var("POC_SSH_PORT")
+        // 2.0 自动化/调试 hook: pre-connect one SSH tab when env vars are set.
+        if let Ok(host) = std::env::var("XTSHELL_SSH_HOST") {
+            let port = std::env::var("XTSHELL_SSH_PORT")
                 .ok()
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(22);
-            let username = std::env::var("POC_SSH_USER").unwrap_or_default();
-            let password = std::env::var("POC_SSH_PASSWORD").unwrap_or_default();
+            let username = std::env::var("XTSHELL_SSH_USER").unwrap_or_default();
+            let password = std::env::var("XTSHELL_SSH_PASSWORD").unwrap_or_default();
             let mut form = ProfileForm::new_connect();
             form.host = host;
             form.port = port.to_string();
@@ -1914,6 +2040,19 @@ impl PocApp {
         });
     }
 
+    fn save_settings(&self) {
+        let settings = AppSettings {
+            theme: self.app_theme.clone(),
+            font_family: self.defaults.font_family.clone(),
+            font_size: self.defaults.font_size,
+            encoding: self.defaults.encoding.clone(),
+            color_scheme: self.defaults.color_scheme.clone(),
+            local_shell: self.defaults.local_shell.clone(),
+            local_shell_args: self.defaults.local_shell_args.clone(),
+        };
+        settings.save(&self.core.data_dir);
+    }
+
     fn new_connect_form(&self, folder: Option<String>) -> ProfileForm {
         let mut form = ProfileForm::new_connect();
         form.folder = folder;
@@ -2056,6 +2195,7 @@ impl PocApp {
                 })?;
             }
         }
+        self.save_settings();
         Ok(())
     }
 
@@ -2313,7 +2453,7 @@ impl PocApp {
                     }
                 }
                 CoreEvent::HostKeyPrompt(prompt) => {
-                    if std::env::var("POC_AUTO_ACCEPT_HOSTKEY").is_ok() {
+                    if std::env::var("XTSHELL_AUTO_ACCEPT_HOSTKEY").is_ok() {
                         let resolved = self.core.host_key_gate.resolve(&prompt.session_id, true);
                         log::info!(
                             "auto-accept host key {}:{} -> resolved={resolved}",
@@ -2390,7 +2530,7 @@ impl PocApp {
     }
 }
 
-impl eframe::App for PocApp {
+impl eframe::App for XtShellApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.drain_events();
@@ -2666,10 +2806,12 @@ impl eframe::App for PocApp {
                 AppAction::ThemeDark => {
                     self.app_theme = "dark".to_string();
                     ctx.set_visuals(egui::Visuals::dark());
+                    self.save_settings();
                 }
                 AppAction::ThemeLight => {
                     self.app_theme = "light".to_string();
                     ctx.set_visuals(egui::Visuals::light());
+                    self.save_settings();
                 }
                 AppAction::Sftp => {
                     if is_ssh_active {
@@ -3342,7 +3484,7 @@ impl eframe::App for PocApp {
                         .spacing([12.0, 6.0])
                         .show(ui, |ui| {
                             ui.label("版本");
-                            ui.label("0.1.0 (egui POC)");
+                            ui.label(concat!(env!("CARGO_PKG_VERSION"), " (egui)"));
                             ui.end_row();
                             ui.label("作者");
                             ui.label("rayner");
@@ -3377,6 +3519,11 @@ impl eframe::App for PocApp {
         if self.mcp_dialog {
             let mut open = true;
             let mut should_close = false;
+            let mcp_url = format!("http://127.0.0.1:{}/mcp", self.mcp_port);
+            let mcp_config = format!(
+                r#"{{"xtshell":{{"type":"http","url":"{mcp_url}"}}}}"#
+            );
+            let mcp_ready = self.mcp_ready.load(Ordering::SeqCst);
             egui::Window::new("MCP 服务")
                 .collapsible(false)
                 .resizable(false)
@@ -3387,26 +3534,36 @@ impl eframe::App for PocApp {
                         .spacing([12.0, 6.0])
                         .show(ui, |ui| {
                             ui.label("名称");
-                            ui.label("xtshell");
+                            ui.label("xtshell-mcp");
                             ui.end_row();
                             ui.label("类型");
                             ui.label("Streamable HTTP");
                             ui.end_row();
                             ui.label("URL");
-                            ui.label("http://127.0.0.1:9567/mcp");
+                            ui.label(&mcp_url);
+                            ui.end_row();
+                            ui.label("状态");
+                            if mcp_ready {
+                                ui.colored_label(
+                                    egui::Color32::from_rgb(80, 170, 100),
+                                    "监听中",
+                                );
+                            } else {
+                                ui.colored_label(
+                                    egui::Color32::from_rgb(200, 120, 60),
+                                    "未启动（端口可能被占用，见应用日志）",
+                                );
+                            }
                             ui.end_row();
                         });
                     ui.label("外部 agent 可通过此地址连接本地 MCP 服务");
-                    ui.label("（POC 未启动 MCP 服务，仅 1.0 Tauri 后端提供）");
                     ui.horizontal(|ui| {
                         if ui.button("复制 URL").clicked() {
-                            ctx.copy_text("http://127.0.0.1:9567/mcp".to_string());
+                            ctx.copy_text(mcp_url.clone());
                             self.status = "已复制 MCP URL".to_string();
                         }
                         if ui.button("复制配置").clicked() {
-                            ctx.copy_text(
-                                r#"{"xtshell":{"type":"http","url":"http://127.0.0.1:9567/mcp"}}"#.to_string(),
-                            );
+                            ctx.copy_text(mcp_config.clone());
                             self.status = "已复制 MCP 配置".to_string();
                         }
                         if ui
@@ -4629,8 +4786,8 @@ fn parent_remote_path(path: &str) -> String {
     }
 }
 
-fn poc_data_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("POC_DATA_DIR") {
+fn app_data_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("XTSHELL_DATA_DIR") {
         if !dir.trim().is_empty() {
             return PathBuf::from(dir);
         }
@@ -4644,7 +4801,7 @@ fn poc_data_dir() -> PathBuf {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
     };
-    base.unwrap_or_else(std::env::temp_dir).join("xtshell-poc")
+    base.unwrap_or_else(std::env::temp_dir).join("com.rayner.xtshell")
 }
 
 fn install_fonts(ctx: &egui::Context) -> HashSet<String> {

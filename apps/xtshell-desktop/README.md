@@ -1,38 +1,43 @@
-# xtshell 2.0 / egui POC (P0 + P2 progress)
+# xtshell 2.0（egui 原生桌面版）
 
-This directory is the isolated POC branch for replacing Tauri/WebView with egui.
-It does not modify or depend on the 1.x Tauri app. The egui POC now depends on
-`crates/xtshell-core` for sessions, transports, profiles and known_hosts handling.
+xtshell 2.0 是替换 1.x Tauri/WebView 的原生桌面版本，使用 `eframe`/`egui` 实现界面，
+业务能力复用无 UI 依赖的 `crates/xtshell-core`，终端控件为 `crates/xtshell-terminal`
+（egui 0.38 / alacritty_terminal 0.26）。
+POC 阶段已验证的功能已整体提升为本目录的 2.0 应用，后续功能开发直接在 2.0 上进行。
 
 ## Run
 
 ```bash
-cd poc/egui-poc
-cargo run
+cd apps/xtshell-desktop
+cargo run --bin xtshell2
 ```
 
-Requires a desktop session (X11/Wayland). On Linux the POC uses the system font
-`/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf`; on Windows it uses
-`C:\Windows\Fonts\simhei.ttf`. Override with `XTSHELL_CJK_FONT=/path/to/font.ttf`.
+要求桌面会话（X11/Wayland/Windows）。Linux 使用系统 CJK 字体
+`/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf`，Windows 使用
+`C:\Windows\Fonts\simhei.ttf`；可用 `XTSHELL_CJK_FONT=/path/to/font.ttf` 覆盖。
 
-POC data (profiles, `secret.key`, `known_hosts`, zmodem temp) defaults to the platform
-data dir plus `xtshell-poc` (for example `~/.local/share/xtshell-poc` or
-`%APPDATA%\xtshell-poc`). Override with `POC_DATA_DIR=/path`.
+2.0 默认使用与 1.0 相同的平台数据目录 `com.rayner.xtshell`（例如
+`~/.local/share/com.rayner.xtshell` 或 `%APPDATA%\com.rayner.xtshell`），可直接复用
+1.0 的 `sessions.yaml`、`secret.key`、`known_hosts`。可用 `XTSHELL_DATA_DIR=/path` 覆盖。
+`settings.json` 持久化主题与默认终端设置（字体、字号、编码、配色、本地 Shell/参数）。
 
-Automation hooks used by the POC:
+自动化/调试环境变量：
 
-- `POC_TITLE=...` overrides the window title.
-- `POC_DATA_DIR=...` overrides the POC data directory.
-- `POC_SSH_HOST/PORT/USER/PASSWORD` pre-opens one SSH tab at startup.
-- `POC_AUTO_ACCEPT_HOSTKEY=1` resolves host-key prompts automatically; otherwise a modal shows host/port/key/fingerprint.
-- `POC_PROFILE_ID=<id>` pre-launches a saved profile from `sessions.yaml` at startup.
+- `XTSHELL_TITLE=...` 覆盖窗口标题。
+- `XTSHELL_DATA_DIR=...` 覆盖数据目录。
+- `XTSHELL_SSH_HOST/PORT/USER/PASSWORD` 启动时预连接一个 SSH 标签。
+- `XTSHELL_AUTO_ACCEPT_HOSTKEY=1` 自动接受主机密钥；否则显示确认弹窗。
+- `XTSHELL_PROFILE_ID=<id>` 启动时直接连接 `sessions.yaml` 中保存的档案。
+- `XTSHELL_OPEN_DIALOG=font|encoding|appearance|defaults|about|mcp|log|new` 启动时打开对应对话框。
+- `XTSHELL_PROFILE_FORM=1` / `XTSHELL_NEW_SESSION_FORM=1` 启动时打开档案表单。
+- `XTSHELL_MCP_PORT=<port>` 覆盖 MCP 监听端口（默认 9567）。
 
 ## Current status
 
-Verified in this POC:
+当前已在 2.0 上验证/实现:
 
 - eframe 0.38 + `xtshell-terminal` (egui 0.38 / alacritty_terminal 0.26) builds and runs on Linux and native Windows.
-- P2 core integration: the POC uses `xtshell-core` `SessionManager` + `connector` + `CoreRuntime`,
+- P2 core integration: the 2.0 uses `xtshell-core` `SessionManager` + `connector` + `CoreRuntime`,
   an `EventSink` implementation (`EguiEventSink`) feeding a Tokio channel, core input/resize handling,
   SSH known_hosts / host-key prompt through `HostKeyGate`, and core profiles (list + launch).
   The previous hand-written POC PTY/SSH transport code was removed.
@@ -84,6 +89,11 @@ Verified in this POC:
   `take_closed` with a short race retry, preserving title/protocol/profile/appearance; 复制/粘贴 use the
   terminal selection and system clipboard (arboard); session 日志 starts/stops core logs via a native save
   dialog.
+- 2.0 内置 MCP 服务：从 1.0 移植 Streamable HTTP 服务（rmcp 3 + axum，无状态 JSON 响应），
+  监听 `127.0.0.1:9567/mcp`（`XTSHELL_MCP_PORT` 可覆盖），提供 1.0 相同的 7 个工具：
+  create_session / close_session / list_sessions / list_profiles / connect_profile / send_input /
+  get_output。MCP 对话框显示监听状态并支持复制 URL/配置。无头探针 `examples/mcp_probe.rs`
+  已验证 `tools/list` 与 `create_session(local)` 调用；GUI 启动时自动启动该服务。
 - Core robustness fix: the closed-signal callback no longer calls `tokio::spawn` unconditionally; when the
   local PTY waiter thread closes a session outside a Tokio runtime it falls back to a tiny current-thread
   runtime before `mark_closed`, avoiding a panic. Core tests: 77 pass.
@@ -100,24 +110,28 @@ Verified in this POC:
   The context menu and input dialog were visually checked on Windows. A non-SSH session reports the expected error.
   Upload/download native pickers compile for Windows; their dialogs were not automated.
 - ZMODEM dialogs: ask-dir, ask-files, unknown-direction and conflict prompts are wired to core ZMODEM.
-  A mock SSH server injects a ZRQINIT needle: the POC shows the unknown-direction prompt, and choosing
+  A mock SSH server injects a ZRQINIT needle: the 2.0 shows the unknown-direction prompt, and choosing
   receive opens the directory prompt.
-- ZMODEM receive E2E with real lrzsz (core-level probe `poc/egui-poc/examples/zmodem_probe.rs`):
+- ZMODEM receive E2E with real lrzsz (core-level probe `apps/xtshell-desktop/examples/zmodem_probe.rs`):
   local PTY + `sz -b` sent a 100,000-byte binary file, the core receiver auto-started on the ask-dir
   event, progress events fired, and the saved file matched byte-for-byte (`ZMODEM_RX_OK`).
   ZMODEM send (rz peer), conflict resolution and cancellation are not yet tested end-to-end.
 
-Not yet done / remaining:
+Next / pending:
 
-- Verification still pending: SFTP upload/download native dialog click automation; sidebar DnD/collapse,
+- Remaining verification: SFTP upload/download native dialog click automation; sidebar DnD/collapse,
   SFTP-tab layout, disconnect/reconnect and clipboard UI click-throughs; ZMODEM send-direction /
   conflict-resolution / cancelled-transfer end-to-end tests; manual host-key accept/reject button test;
   Linux fcitx/ibus IME; Windows clipboard copy/paste automation; release throughput benchmarks; wgpu vs glow
   comparison.
-- POC 默认设置目前仅保存在内存中，重启后回到内置值（1.0 使用 localStorage 持久化）。
+- 2.0 next features: split the monolithic `src/app.rs` into modules, session-level forwarding/SOCKS5
+  status visibility, packaging/icon/installer, and sharing/serialization migration checks against 1.0 data.
+
 
 ## Layout
 
-- `xtshell-terminal/` - forked egui terminal widget with external byte feed.
-- `egui-poc/` - eframe demo backed by `crates/xtshell-core` (local PTY + SSH tabs, host-key/auth prompts,
-  profile editor, SFTP panel, ZMODEM dialogs).
+- `src/` - eframe/egui 2.0 desktop app (local PTY + SSH tabs, host-key/auth prompts, profile editor, SFTP panel,
+  ZMODEM dialogs, built-in MCP service).
+- `src/mcp.rs` - 7-tool MCP Streamable HTTP server (ported from 1.0).
+- `examples/mcp_probe.rs` - headless MCP probe; `examples/zmodem_probe.rs` - core ZMODEM receive probe.
+- `crates/xtshell-terminal/` - forked egui terminal widget with external byte feed.

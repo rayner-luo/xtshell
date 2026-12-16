@@ -1,4 +1,4 @@
-# xtshell-terminal (2.0 POC)
+# xtshell-terminal (xtshell 2.0)
 
 An egui terminal widget for xtshell 2.0, forked from [egui_term](https://github.com/kemokempo/egui_term) (MIT).
 Source baseline: `kemokempo/egui_term` main at `31bbc7ab8503c9518fcee5717cfa29011e59f451` (2026-07-30).

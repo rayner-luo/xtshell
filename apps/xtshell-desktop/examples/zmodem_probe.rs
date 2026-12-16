@@ -5,8 +5,8 @@
 //!   head -c 100000 /dev/urandom > /tmp/zmodem-src.bin
 //!   cargo run --example zmodem_probe
 //!
-//! Env overrides: POC_LRZSZ_BIN (default /tmp/lrzsz/usr/bin), POC_ZMODEM_FILE,
-//! POC_ZMODEM_DEST (default /tmp/zmodem-dest). Requires a local bash shell and a
+//! Env overrides: XTSHELL_LRZSZ_BIN (default /tmp/lrzsz/usr/bin), XTSHELL_ZMODEM_FILE,
+//! XTSHELL_ZMODEM_DEST (default /tmp/zmodem-dest). Requires a local bash shell and a
 //! working lrzsz `sz` binary. The probe starts the local session, runs
 //! `sz -b <file>` in the shell, auto-starts the core ZMODEM receiver on the
 //! ask-dir event, and reports ZMODEM_RX_OK when the received bytes match.
@@ -74,9 +74,9 @@ impl EventSink for Sink {
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let src_path = std::env::var("POC_ZMODEM_FILE").unwrap_or_else(|_| "/tmp/zmodem-src.bin".into());
-    let dest_dir = std::env::var("POC_ZMODEM_DEST").unwrap_or_else(|_| "/tmp/zmodem-dest".into());
-    let lrzsz_bin = std::env::var("POC_LRZSZ_BIN").unwrap_or_else(|_| "/tmp/lrzsz/usr/bin".into());
+    let src_path = std::env::var("XTSHELL_ZMODEM_FILE").unwrap_or_else(|_| "/tmp/zmodem-src.bin".into());
+    let dest_dir = std::env::var("XTSHELL_ZMODEM_DEST").unwrap_or_else(|_| "/tmp/zmodem-dest".into());
+    let lrzsz_bin = std::env::var("XTSHELL_LRZSZ_BIN").unwrap_or_else(|_| "/tmp/lrzsz/usr/bin".into());
     let data_dir = std::env::temp_dir().join("xtshell-zmodem-probe");
     let _ = std::fs::remove_dir_all(&data_dir);
     let _ = std::fs::remove_dir_all(&dest_dir);
