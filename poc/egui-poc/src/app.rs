@@ -29,7 +29,6 @@ pub struct PocApp {
     next_ui_id: u64,
     local_count: u32,
     status: String,
-    ssh_dialog: Option<SshForm>,
     profile_dialog: Option<ProfileDialog>,
     profile_form: Option<ProfileForm>,
     auth_retry: Option<AuthRetry>,
@@ -205,32 +204,6 @@ impl EventSink for EguiEventSink {
     }
 }
 
-struct SshForm {
-    host: String,
-    port: String,
-    username: String,
-    auth_mode: String,
-    password: String,
-    private_key: String,
-    passphrase: String,
-}
-
-impl Default for SshForm {
-    fn default() -> Self {
-        Self {
-            host: String::new(),
-            port: "22".to_string(),
-            username: std::env::var("USER")
-                .or_else(|_| std::env::var("USERNAME"))
-                .unwrap_or_default(),
-            auth_mode: "password".to_string(),
-            password: String::new(),
-            private_key: String::new(),
-            passphrase: String::new(),
-        }
-    }
-}
-
 struct ProfileDialog {
     tree: ProfilesTree,
 }
@@ -245,6 +218,7 @@ struct AuthRetry {
 struct ProfileForm {
     id: Option<String>,
     folder: Option<String>,
+    connect: bool,
     active_tab: String,
     name: String,
     protocol: String,
@@ -348,6 +322,7 @@ impl ProfileForm {
         Self {
             id: None,
             folder: None,
+            connect: false,
             active_tab: "general".to_string(),
             name: String::new(),
             protocol: "ssh".to_string(),
@@ -380,6 +355,12 @@ impl ProfileForm {
         }
     }
 
+    fn new_connect() -> Self {
+        let mut form = Self::new();
+        form.connect = true;
+        form
+    }
+
     fn from_view(profile: &ProfileSessionView) -> Self {
         let default_port = match profile.protocol.as_str() {
             "ssh" => "22",
@@ -395,6 +376,7 @@ impl ProfileForm {
         Self {
             id: Some(profile.id.clone()),
             folder: profile.folder.clone(),
+            connect: false,
             active_tab: "general".to_string(),
             name: profile.name.clone(),
             protocol: profile.protocol.clone(),
@@ -873,7 +855,6 @@ impl PocApp {
             next_ui_id: 0,
             local_count: 0,
             status: String::new(),
-            ssh_dialog: None,
             profile_dialog: None,
             profile_form: None,
             auth_retry: None,
@@ -889,9 +870,12 @@ impl PocApp {
                 app.add_profile_tab(&cc.egui_ctx, profile_id, "档案会话".to_string());
             }
         }
-        // POC automation hook: open the new-session form for UI checks.
+        // POC automation hook: open the profile/new-session forms for UI checks.
         if std::env::var("POC_PROFILE_FORM").is_ok() {
             app.profile_form = Some(ProfileForm::new());
+        }
+        if std::env::var("POC_NEW_SESSION_FORM").is_ok() {
+            app.profile_form = Some(ProfileForm::new_connect());
         }
         // POC automation hook: pre-connect one SSH tab when env vars are set.
         if let Ok(host) = std::env::var("POC_SSH_HOST") {
@@ -901,18 +885,12 @@ impl PocApp {
                 .unwrap_or(22);
             let username = std::env::var("POC_SSH_USER").unwrap_or_default();
             let password = std::env::var("POC_SSH_PASSWORD").unwrap_or_default();
-            app.add_ssh_tab(
-                &cc.egui_ctx,
-                SshForm {
-                    host,
-                    port: port.to_string(),
-                    username,
-                    auth_mode: "password".to_string(),
-                    password,
-                    private_key: String::new(),
-                    passphrase: String::new(),
-                },
-            );
+            let mut form = ProfileForm::new_connect();
+            form.host = host;
+            form.port = port.to_string();
+            form.username = username;
+            form.password = password;
+            app.submit_connect_form(&cc.egui_ctx, form);
         }
         app
     }
@@ -954,43 +932,74 @@ impl PocApp {
         self.status.clear();
     }
 
-    fn add_ssh_tab(&mut self, ctx: &egui::Context, form: SshForm) {
-        let host = form.host.trim().to_string();
-        if host.is_empty() {
-            self.status = "SSH 主机不能为空".to_string();
-            return;
-        }
-        let port: u16 = match form.port.trim().parse() {
-            Ok(port) if port > 0 => port,
-            _ => {
-                self.status = format!("SSH 端口无效: {}", form.port);
+    fn submit_connect_form(&mut self, ctx: &egui::Context, form: ProfileForm) {
+        let req = match form.to_request() {
+            Ok(req) => req,
+            Err(err) => {
+                let mut form = form;
+                form.error = err;
+                self.profile_form = Some(form);
                 return;
             }
         };
-        let username = form.username.trim().to_string();
-        if username.is_empty() {
-            self.status = "SSH 用户名不能为空".to_string();
+        let title = match req.protocol.as_str() {
+            "ssh" => format!(
+                "SSH {}@{}",
+                req.username.clone().unwrap_or_default(),
+                req.host.clone().unwrap_or_default()
+            ),
+            "telnet" => match req.username.as_deref() {
+                Some(user) if !user.is_empty() => format!(
+                    "Telnet {}@{}",
+                    user,
+                    req.host.clone().unwrap_or_default()
+                ),
+                _ => format!("Telnet {}", req.host.clone().unwrap_or_default()),
+            },
+            "serial" => format!(
+                "Serial {}",
+                req.serial_port.clone().unwrap_or_default()
+            ),
+            "local" => req
+                .shell
+                .as_deref()
+                .map(|shell| {
+                    std::path::Path::new(shell)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| shell.to_string())
+                })
+                .unwrap_or_else(|| "本地 Shell".to_string()),
+            other => other.to_string(),
+        };
+        let profiles = self.profiles.clone();
+        let req_for_save = req.clone();
+        if let Err(err) = self
+            .rt
+            .block_on(async move { profiles.lock().await.upsert_session(req_for_save) })
+        {
+            let mut form = form;
+            form.error = format!("保存档案失败: {err}");
+            self.profile_form = Some(form);
             return;
         }
-        let title = format!("SSH {}@{}", username, host);
-        let (password, private_key, private_key_passphrase) = if form.auth_mode == "key" {
-            let key = form.private_key.trim().to_string();
-            if key.is_empty() {
-                self.status = "私钥路径不能为空".to_string();
-                return;
-            }
-            (None, Some(key), Some(form.passphrase.clone()))
-        } else {
-            (Some(form.password.clone()), None, None)
-        };
         let config = SessionConfig {
-            protocol: "ssh".to_string(),
-            host: Some(host),
-            port: Some(port),
-            username: Some(username),
-            password,
-            private_key,
-            private_key_passphrase,
+            protocol: req.protocol.clone(),
+            host: req.host.clone(),
+            port: req.port,
+            username: req.username.clone(),
+            password: req.password.clone(),
+            private_key: req.private_key.clone(),
+            private_key_passphrase: req.private_key_passphrase.clone(),
+            serial_port: req.serial_port.clone(),
+            baud_rate: req.baud_rate,
+            data_bits: req.data_bits,
+            stop_bits: req.stop_bits,
+            parity: req.parity.clone(),
+            shell: req.shell.clone(),
+            shell_args: req.shell_args.clone(),
+            forwards: req.forwards.clone(),
+            socks5: req.socks5.clone(),
             ..Default::default()
         };
         let session_id = self.rt.block_on(xtshell_core::connector::create_session(
@@ -998,7 +1007,7 @@ impl PocApp {
             self.mgr.clone(),
             config,
         ));
-        log::info!("created ssh session {session_id}");
+        log::info!("created {} session {session_id}", req.protocol);
         self.push_tab(ctx, session_id, title);
         self.status.clear();
     }
@@ -1684,7 +1693,7 @@ impl eframe::App for PocApp {
 
         let mut add_local = false;
         let mut close_active = false;
-        let mut open_ssh = false;
+        let mut open_new = false;
         let mut open_profiles = false;
         let mut open_sftp = false;
         let mut select_tab: Option<usize> = None;
@@ -1699,8 +1708,8 @@ impl eframe::App for PocApp {
                 if ui.button(" + 本地 Shell").clicked() {
                     add_local = true;
                 }
-                if ui.button("SSH…").clicked() {
-                    open_ssh = true;
+                if ui.button("新建…").clicked() {
+                    open_new = true;
                 }
                 if ui.button("档案…").clicked() {
                     open_profiles = true;
@@ -1735,8 +1744,8 @@ impl eframe::App for PocApp {
         if add_local {
             self.add_local_tab(&ctx);
         }
-        if open_ssh {
-            self.ssh_dialog = Some(SshForm::default());
+        if open_new {
+            self.profile_form = Some(ProfileForm::new_connect());
         }
         if open_profiles {
             self.open_profile_dialog();
@@ -1964,7 +1973,7 @@ impl eframe::App for PocApp {
         egui::CentralPanel::default().show(ui, |ui| {
             if self.tabs.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("没有会话，点击上方“+ 本地 Shell”“SSH…”或“档案…”");
+                    ui.label("没有会话，点击上方“+ 本地 Shell”“新建…”或“档案…”");
                 });
                 return;
             }
@@ -1993,98 +2002,6 @@ impl eframe::App for PocApp {
                 }
             });
         });
-
-        if let Some(mut form) = self.ssh_dialog.take() {
-            let mut open = true;
-            let mut connect = false;
-            let mut cancel = false;
-            egui::Window::new("SSH 连接")
-                .collapsible(false)
-                .resizable(false)
-                .open(&mut open)
-                .show(&ctx, |ui| {
-                    egui::Grid::new("ssh-form")
-                        .num_columns(2)
-                        .spacing([8.0, 6.0])
-                        .show(ui, |ui| {
-                            ui.label("主机");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut form.host)
-                                    .hint_text("example.com"),
-                            );
-                            ui.end_row();
-                            ui.label("端口");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut form.port)
-                                    .desired_width(80.0),
-                            );
-                            ui.end_row();
-                            ui.label("用户名");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut form.username)
-                                    .hint_text("root"),
-                            );
-                            ui.end_row();
-                            ui.label("认证方式");
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .selectable_label(form.auth_mode == "password", "密码")
-                                    .clicked()
-                                {
-                                    form.auth_mode = "password".to_string();
-                                }
-                                if ui
-                                    .selectable_label(form.auth_mode == "key", "私钥")
-                                    .clicked()
-                                {
-                                    form.auth_mode = "key".to_string();
-                                }
-                            });
-                            ui.end_row();
-                            if form.auth_mode == "key" {
-                                ui.label("私钥路径");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut form.private_key)
-                                        .hint_text("C:\\Users\\you\\.ssh\\id_rsa"),
-                                );
-                                ui.end_row();
-                                ui.label("私钥口令");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut form.passphrase)
-                                        .password(true),
-                                );
-                                ui.end_row();
-                            } else {
-                                ui.label("密码");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut form.password)
-                                        .password(true),
-                                );
-                                ui.end_row();
-                            }
-                        });
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            cancel = true;
-                        }
-                        if ui
-                            .add(
-                                egui::Button::new("连接")
-                                    .fill(ui.visuals().selection.bg_fill),
-                            )
-                            .clicked()
-                        {
-                            connect = true;
-                        }
-                    });
-                });
-            if connect {
-                self.add_ssh_tab(&ctx, form);
-            } else if open && !cancel {
-                self.ssh_dialog = Some(form);
-            }
-        }
 
         if let Some(prompt) = self.hostkey_prompts.first().cloned() {
             let mut open = true;
@@ -2176,8 +2093,10 @@ impl eframe::App for PocApp {
             let mut cancel = false;
             let title = if form.id.is_some() {
                 "编辑会话"
-            } else {
+            } else if form.connect {
                 "新建会话"
+            } else {
+                "新建档案"
             };
             egui::Window::new(title)
                 .collapsible(false)
@@ -2672,9 +2591,10 @@ impl eframe::App for PocApp {
                         if ui.button("取消").clicked() {
                             cancel = true;
                         }
+                        let submit_label = if form.connect { "连接" } else { "保存" };
                         if ui
                             .add(
-                                egui::Button::new("保存")
+                                egui::Button::new(submit_label)
                                     .fill(ui.visuals().selection.bg_fill),
                             )
                             .clicked()
@@ -2684,7 +2604,11 @@ impl eframe::App for PocApp {
                     });
                 });
             if save {
-                self.save_profile_form(form);
+                if form.connect {
+                    self.submit_connect_form(&ctx, form);
+                } else {
+                    self.save_profile_form(form);
+                }
             } else if open && !cancel {
                 self.profile_form = Some(form);
             }

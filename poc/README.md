@@ -53,9 +53,10 @@ Verified in this POC:
   bits/stop bits/parity, encoding/font/color are ComboBox dropdowns; SSH auth mode is a 密码/私钥 segment toggle
   with conditional fields; remember-password is a checkbox with the 1.0 wording; local Shell/args are inputs
   with 浏览…/清除 buttons (native file picker via rfd); SOCKS5 is a checkbox + port; port forwarding is a table
-  with + 添加/✕. New-profile defaults match 1.0 (ssh, remember-password off, utf-8, dark, 13px). The manual SSH
-  dialog uses the same auth segment and conditional fields. Verified visually on Windows (new-session form and
-  SSH dialog).
+  with + 添加/✕. New-profile defaults match 1.0 (ssh, remember-password off, utf-8, dark, 13px). The top-bar
+  `新建…` action opens the same 1.0-style dialog for any protocol (ssh/telnet/serial/local), connects with the
+  submitted config and saves the profile like 1.0; the previous compact manual SSH dialog was removed. Verified
+  visually on Windows and the hook-created SSH session/profile were checked via logs and sessions.yaml.
 - Credential re-entry: a profile launched without a stored credential raises `SSH 认证失败` with the profile name
   and error; entering the password and pressing 重试 opens a new connected SSH tab (mock server logged auth ok,
   PTY and window-change; tab titled `SSH 档案 <name>`).
@@ -79,8 +80,8 @@ Verified in this POC:
 Not yet done / remaining:
 
 - UI interaction parity remaining: the profile list is still a POC "会话档案" dialog rather than 1.0's sidebar
-  tree (no folders, drag/drop, or inline profile rename); the manual SSH dialog has no 终端/转发 tabs; SFTP
-  upload/download native file dialogs were not automated.
+  tree (no folders, drag/drop, or inline profile rename); SFTP upload/download native file dialogs were not
+  automated.
 - ZMODEM send-direction / conflict-resolution / cancelled-transfer end-to-end tests.
 - Manual host-key prompt accept/reject button test (auto-accept path verified).
 - Linux fcitx/ibus IME verification; Windows clipboard copy/paste automation; release throughput benchmarks;
