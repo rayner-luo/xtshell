@@ -44,7 +44,7 @@ fn sidebar_rail_tab(
         egui::FontId::proportional(15.0),
         text_color,
     );
-    let icon_center = egui::pos2(rect.center().x, rect.center().y - 20.0);
+    let icon_center = egui::pos2(rect.center().x, rect.center().y + 20.0);
     let icon_shape = egui::epaint::TextShape::new(
         icon_center - icon_galley.size() * 0.5,
         icon_galley,
@@ -57,7 +57,7 @@ fn sidebar_rail_tab(
         egui::FontId::proportional(12.0),
         text_color,
     );
-    let label_center = egui::pos2(rect.center().x, rect.center().y + 12.0);
+    let label_center = egui::pos2(rect.center().x, rect.center().y - 12.0);
     let text_shape = egui::epaint::TextShape::new(
         label_center - galley.size() * 0.5,
         galley,
