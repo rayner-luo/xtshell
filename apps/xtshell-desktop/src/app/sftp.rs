@@ -516,8 +516,27 @@ pub(super) fn show_sftp_panel_ui(
                 });
             }
             if entries.is_empty() {
-                ui.label(tr("空目录"));
+                let empty_response =
+                    ui.add(egui::Label::new(tr("空目录")).sense(egui::Sense::click()));
+                empty_response.context_menu(|ui| {
+                    sftp_dir_menu!(ui, sftp_action, sftp_input_request);
+                });
             }
+            // Make the unused area below the entries (or the whole empty directory
+            // view) an interactive background so right-click offers upload/mkdir.
+            let blank_height = ui
+                .available_height()
+                .clamp(24.0, list_height.max(24.0));
+            let (_, blank_response) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), blank_height),
+                egui::Sense::click(),
+            );
+            if blank_response.clicked() || blank_response.secondary_clicked() {
+                selected = None;
+            }
+            blank_response.context_menu(|ui| {
+                sftp_dir_menu!(ui, sftp_action, sftp_input_request);
+            });
         });
     panel.selected = selected;
     (sftp_action, sftp_input_request)
