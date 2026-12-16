@@ -15,8 +15,10 @@ use crate::session::manager::{SessionId, SharedManager};
 
 /// ZRQINIT 起始序列针（sz 实测为 00 型二进制，rz 实测为 01 型含 hex 变体）
 const NEEDLES: &[&[u8]] = &[
-    b"*\x18B00",           // 二进制帧头，帧类型 00（sz）
-    b"*\x18B01",           // 二进制变体（lrzsz rz）
+    b"**\x18B00",          // 二进制帧头，帧类型 00（sz）
+    b"**\x18B01",          // 二进制变体（lrzsz rz）
+    b"*\x18B00",           // 二进制帧头（兼容只有单个 * 的变体）
+    b"*\x18B01",
     b"**B0100000023be50",  // hex 帧（rz 实测：**B01 + 000000 + 23be + 50）
     b"**B0000000023be50",  // hex 变体
 ];
@@ -168,7 +170,14 @@ impl ZmodemState {
                 match find_any_needle(&tail) {
                     Some(i) => {
                         self.mode = Mode::Pending { stash: tail[i..].to_vec() };
-                        (tail[..i].to_vec(), true)
+                        let mut passthrough = tail[..i].to_vec();
+                        // lrzsz sz 会在 ZRQINIT 前发送 "rz\r" 自动命令，仅用于老式终端触发；
+                        // 不要把它显示到终端，避免污染提示符/命令行。
+                        if passthrough.ends_with(b"rz\r") {
+                            let len = passthrough.len() - 3;
+                            passthrough.truncate(len);
+                        }
+                        (passthrough, true)
                     }
                     None => {
                         let keep = needle_prefix_suffix_len(&tail);
@@ -239,6 +248,18 @@ fn needle_prefix_suffix_len(buf: &[u8]) -> usize {
         let max = (n.len() - 1).min(buf.len());
         for l in (1..=max).rev() {
             if buf.ends_with(&n[..l]) {
+                keep = keep.max(l);
+                break;
+            }
+        }
+        // Also retain a suffix of the lrzsz sz preamble ("rz\r" + needle),
+        // so the "rz\r" prefix is not printed when chunks split before detection.
+        let mut full = Vec::with_capacity(3 + n.len());
+        full.extend_from_slice(b"rz\r");
+        full.extend_from_slice(n);
+        let max_full = (full.len() - 1).min(buf.len());
+        for l in (1..=max_full).rev() {
+            if buf.ends_with(&full[..l]) {
                 keep = keep.max(l);
                 break;
             }
@@ -565,9 +586,11 @@ async fn finish_pump(done: PumpDone, mut wire_rx: mpsc::UnboundedReceiver<Vec<u8
     while let Ok(chunk) = wire_rx.try_recv() {
         leftover.extend_from_slice(&chunk);
     }
-    if !leftover.is_empty() {
-        done.events.session_output(&done.id, &leftover);
-    }
+    // Always start a fresh line before the shell prompt after a ZMODEM session.
+    let mut output = Vec::with_capacity(leftover.len() + 2);
+    output.extend_from_slice(b"\r\n");
+    output.extend_from_slice(&leftover);
+    done.events.session_output(&done.id, &output);
 }
 
 /// 用户选择「发送」：启动 Sender 泵
@@ -864,6 +887,9 @@ pub async fn cancel_transfer(
             }
         }
     }
+    // Finish on a fresh line so the next shell prompt is not glued to
+    // "rz waiting to receive." / handshake remnants.
+    events.session_output(id, b"\r\n");
 }
 
 /// 冲突裁决：overwrite=覆盖 / rename=自动改名 / skip=删除临时文件
@@ -955,7 +981,7 @@ mod tests {
         assert!(!d);
         // 续上 "\x18B00"：二进制针在 index 1 命中，先前保留的 "*" 先透传
         let (p, d) = s.feed(b"\x18B00rz");
-        assert_eq!(p, b"*");
+        assert_eq!(p, b"");
         assert!(d);
     }
 
@@ -972,7 +998,24 @@ mod tests {
     fn feed_detects_rz_binary_variant() {
         let mut s = ZmodemState::new();
         let (p, d) = s.feed(b"**\x18B0100000023be50");
-        assert_eq!(p, b"*");
+        assert_eq!(p, b"");
+        assert!(d);
+    }
+
+    #[test]
+    fn feed_suppresses_sz_rz_auto_command_and_handshake_prefix() {
+        let mut s = ZmodemState::new();
+        let (p, d) = s.feed(b"rz\r**\x18B0000000000000\r\x8a\x11");
+        assert_eq!(p, b"");
+        assert!(d);
+
+        // Chunk split right after the auto command must still suppress it.
+        let mut s = ZmodemState::new();
+        let (p, d) = s.feed(b"rz\r**");
+        assert_eq!(p, b"");
+        assert!(!d);
+        let (p, d) = s.feed(b"\x18B0000000000000\r\x8a\x11");
+        assert_eq!(p, b"");
         assert!(d);
     }
 

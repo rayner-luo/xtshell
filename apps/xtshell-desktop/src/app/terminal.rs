@@ -81,9 +81,24 @@ impl XtShellApp {
                     .set_font(font)
                     .set_theme(theme);
                 let response = ui.add(terminal);
-                if response.clicked() || focus_terminal {
+                let secondary_clicked = response.secondary_clicked();
+                if response.clicked() || secondary_clicked || focus_terminal {
                     response.request_focus();
                     focus_terminal = false;
+                }
+                if secondary_clicked {
+                    if let Some(text) = arboard::Clipboard::new()
+                        .ok()
+                        .and_then(|mut clipboard| clipboard.get_text().ok())
+                    {
+                        let text = text.replace("\r\n", "\r").replace('\n', "\r");
+                        if !text.is_empty() {
+                            let _ = req_tx.send(UiRequest::Input {
+                                session_id: tab.session_id.clone(),
+                                data: text.into_bytes(),
+                            });
+                        }
+                    }
                 }
                 tab.resize_if_needed(req_tx);
             }

@@ -32,6 +32,8 @@ enum InputAction {
 #[derive(Clone, Default)]
 pub struct TerminalViewState {
     is_dragged: bool,
+    selection_moved: bool,
+    copy_pending: bool,
     scroll_pixels: f32,
     current_mouse_position_on_grid: TerminalGridPoint,
     preedit: String,
@@ -165,7 +167,7 @@ impl<'a> TerminalView<'a> {
                     | egui::Event::PointerButton { .. }
                     | egui::Event::PointerMoved(_)
             );
-            if is_pointer_event && !pointer_inside {
+            if is_pointer_event && !pointer_inside && !state.is_dragged {
                 continue;
             }
 
@@ -224,6 +226,15 @@ impl<'a> TerminalView<'a> {
                     }
                     InputAction::Ignore => {}
                 }
+            }
+        }
+
+        if state.copy_pending {
+            state.copy_pending = false;
+            self.backend.sync();
+            let selected = self.backend.selectable_content();
+            if !selected.is_empty() {
+                layout.ctx.copy_text(selected);
             }
         }
 
@@ -582,6 +593,7 @@ fn process_left_button_pressed(
     position: Pos2,
 ) -> InputAction {
     state.is_dragged = true;
+    state.selection_moved = false;
     InputAction::BackendCall(build_start_select_command(layout, position))
 }
 
@@ -595,8 +607,14 @@ fn process_left_button_released(
 ) -> InputAction {
     state.is_dragged = false;
     if layout.double_clicked() || layout.triple_clicked() {
+        state.copy_pending = true;
+        state.selection_moved = false;
         InputAction::BackendCall(build_start_select_command(layout, position))
     } else {
+        if state.selection_moved {
+            state.copy_pending = true;
+        }
+        state.selection_moved = false;
         let terminal_content = backend.last_content();
         let binding_action = bindings_layout.get_action(
             InputKind::Mouse(PointerButton::Primary),
@@ -660,6 +678,7 @@ fn process_mouse_move(
                 true,
             ))
         } else {
+            state.selection_moved = true;
             InputAction::BackendCall(BackendCommand::SelectUpdate(cursor_x, cursor_y))
         };
 
