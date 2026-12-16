@@ -4,7 +4,9 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use xtshell_core::events::{AuthFailedEvent, EventSink};
-use xtshell_core::profile::{ProfileStore, ProfilesTree, SharedProfiles};
+use xtshell_core::profile::{
+    ProfileSessionView, ProfileStore, ProfilesTree, SaveProfileRequest, SharedProfiles,
+};
 use xtshell_core::protocol::ssh::HostKeyPrompt;
 use xtshell_core::runtime::CoreRuntime;
 use xtshell_core::session::manager::{SessionConfig, SessionManager, SharedManager};
@@ -28,6 +30,8 @@ pub struct PocApp {
     status: String,
     ssh_dialog: Option<SshForm>,
     profile_dialog: Option<ProfileDialog>,
+    profile_form: Option<ProfileForm>,
+    auth_retry: Option<AuthRetry>,
     hostkey_prompts: Vec<HostKeyPrompt>,
     sftp: Option<SftpPanel>,
     zmodem_prompts: Vec<ZmodemPrompt>,
@@ -43,7 +47,11 @@ enum CoreEvent {
     SessionOutput { session_id: String, data: Vec<u8> },
     SessionState { session_id: String, state: String },
     SessionError { session_id: String, message: String },
-    AuthFailed { session_id: String, message: String },
+    AuthFailed {
+        session_id: String,
+        profile_id: String,
+        message: String,
+    },
     HostKeyPrompt(HostKeyPrompt),
     SftpEntries {
         session_id: String,
@@ -123,6 +131,7 @@ impl EventSink for EguiEventSink {
         log::warn!("auth_failed {session_id}: {}", event.message);
         self.push(CoreEvent::AuthFailed {
             session_id: session_id.to_string(),
+            profile_id: event.profile_id.clone(),
             message: event.message.clone(),
         });
     }
@@ -217,6 +226,169 @@ impl Default for SshForm {
 
 struct ProfileDialog {
     tree: ProfilesTree,
+}
+
+struct AuthRetry {
+    profile_id: String,
+    name: String,
+    password: String,
+    error: String,
+}
+
+struct ProfileForm {
+    id: Option<String>,
+    folder: Option<String>,
+    name: String,
+    protocol: String,
+    host: String,
+    port: String,
+    username: String,
+    password: String,
+    remember_password: bool,
+    private_key: String,
+    passphrase: String,
+    shell: String,
+    shell_args: String,
+    serial_port: String,
+    baud_rate: String,
+    has_stored_password: bool,
+    error: String,
+}
+
+impl ProfileForm {
+    fn new() -> Self {
+        Self {
+            id: None,
+            folder: None,
+            name: String::new(),
+            protocol: "ssh".to_string(),
+            host: String::new(),
+            port: "22".to_string(),
+            username: String::new(),
+            password: String::new(),
+            remember_password: true,
+            private_key: String::new(),
+            passphrase: String::new(),
+            shell: String::new(),
+            shell_args: String::new(),
+            serial_port: String::new(),
+            baud_rate: "9600".to_string(),
+            has_stored_password: false,
+            error: String::new(),
+        }
+    }
+
+    fn from_view(profile: &ProfileSessionView) -> Self {
+        let default_port = match profile.protocol.as_str() {
+            "ssh" => "22",
+            "telnet" => "23",
+            _ => "",
+        };
+        Self {
+            id: Some(profile.id.clone()),
+            folder: profile.folder.clone(),
+            name: profile.name.clone(),
+            protocol: profile.protocol.clone(),
+            host: profile.host.clone().unwrap_or_default(),
+            port: profile
+                .port
+                .map(|port| port.to_string())
+                .unwrap_or_else(|| default_port.to_string()),
+            username: profile.username.clone().unwrap_or_default(),
+            password: String::new(),
+            remember_password: profile.has_password || profile.has_passphrase,
+            private_key: profile.private_key.clone().unwrap_or_default(),
+            passphrase: String::new(),
+            shell: profile.shell.clone().unwrap_or_default(),
+            shell_args: profile.shell_args.clone().unwrap_or_default(),
+            serial_port: profile.serial_port.clone().unwrap_or_default(),
+            baud_rate: profile
+                .baud_rate
+                .map(|baud| baud.to_string())
+                .unwrap_or_else(|| "9600".to_string()),
+            has_stored_password: profile.has_password,
+            error: String::new(),
+        }
+    }
+
+    fn to_request(&self) -> Result<SaveProfileRequest, String> {
+        let name = self.name.trim().to_string();
+        if name.is_empty() {
+            return Err("名称不能为空".to_string());
+        }
+        let protocol = self.protocol.trim().to_string();
+        let non_empty = |value: &str| {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        };
+        let mut req = SaveProfileRequest {
+            id: self.id.clone(),
+            name,
+            folder: self.folder.clone(),
+            protocol: protocol.clone(),
+            ..Default::default()
+        };
+        match protocol.as_str() {
+            "ssh" | "telnet" => {
+                let host =
+                    non_empty(&self.host).ok_or_else(|| "主机不能为空".to_string())?;
+                let default_port = if protocol == "ssh" { 22 } else { 23 };
+                let port: u16 = if self.port.trim().is_empty() {
+                    default_port
+                } else {
+                    self.port
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("端口无效: {}", self.port))?
+                };
+                if port == 0 {
+                    return Err("端口不能为 0".to_string());
+                }
+                req.host = Some(host);
+                req.port = Some(port);
+                req.username = non_empty(&self.username);
+                if protocol == "ssh" {
+                    let private_key = non_empty(&self.private_key);
+                    req.auth_mode = Some(if private_key.is_some() {
+                        "key".to_string()
+                    } else {
+                        "password".to_string()
+                    });
+                    req.private_key = private_key;
+                    req.private_key_passphrase = non_empty(&self.passphrase);
+                } else {
+                    req.auth_mode = Some("password".to_string());
+                }
+                req.password = non_empty(&self.password);
+                req.remember_password = self.remember_password;
+            }
+            "serial" => {
+                req.serial_port = Some(
+                    non_empty(&self.serial_port)
+                        .ok_or_else(|| "串口不能为空".to_string())?,
+                );
+                let baud: u32 = if self.baud_rate.trim().is_empty() {
+                    9600
+                } else {
+                    self.baud_rate
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("波特率无效: {}", self.baud_rate))?
+                };
+                req.baud_rate = Some(baud);
+            }
+            "local" => {
+                req.shell = non_empty(&self.shell);
+                req.shell_args = non_empty(&self.shell_args);
+            }
+            other => return Err(format!("不支持的协议: {other}")),
+        }
+        Ok(req)
+    }
 }
 
 struct SftpPanel {
@@ -427,6 +599,8 @@ impl PocApp {
             status: String::new(),
             ssh_dialog: None,
             profile_dialog: None,
+            profile_form: None,
+            auth_retry: None,
             hostkey_prompts: Vec::new(),
             sftp: None,
             zmodem_prompts: Vec::new(),
@@ -560,6 +734,66 @@ impl PocApp {
     fn open_profile_dialog(&mut self) {
         let tree = self.rt.block_on(async { self.profiles.lock().await.tree() });
         self.profile_dialog = Some(ProfileDialog { tree });
+    }
+
+    fn profile_name_by_id(&self, id: &str) -> String {
+        let profiles = self.profiles.clone();
+        let wanted = id.to_string();
+        let fallback = id.to_string();
+        self.rt.block_on(async move {
+            let tree = profiles.lock().await.tree();
+            tree.sessions
+                .into_iter()
+                .find(|p| p.id == wanted)
+                .map(|p| p.name)
+                .unwrap_or(fallback)
+        })
+    }
+
+    fn save_profile_form(&mut self, form: ProfileForm) {
+        let req = match form.to_request() {
+            Ok(req) => req,
+            Err(err) => {
+                let mut form = form;
+                form.error = err;
+                self.profile_form = Some(form);
+                return;
+            }
+        };
+        let profiles = self.profiles.clone();
+        let result = self.rt.block_on(async move {
+            profiles.lock().await.upsert_session(req)
+        });
+        match result {
+            Ok(id) => {
+                log::info!("profile saved: {id}");
+                self.status = format!("档案已保存: {id}");
+                self.profile_form = None;
+                self.open_profile_dialog();
+            }
+            Err(err) => {
+                let mut form = form;
+                form.error = format!("保存失败: {err}");
+                self.profile_form = Some(form);
+            }
+        }
+    }
+
+    fn delete_profile_by_id(&mut self, id: String) {
+        let profiles = self.profiles.clone();
+        let wanted = id.clone();
+        let result = self
+            .rt
+            .block_on(async move { profiles.lock().await.delete_session(&wanted) });
+        match result {
+            Ok(()) => {
+                self.status = "档案已删除".to_string();
+                self.open_profile_dialog();
+            }
+            Err(err) => {
+                self.status = format!("删除档案失败: {err}");
+            }
+        }
     }
 
     fn open_sftp(&mut self) {
@@ -966,9 +1200,22 @@ impl PocApp {
                         log::warn!("session error for unknown tab {session_id}: {message}");
                     }
                 }
-                CoreEvent::AuthFailed { session_id, message } => {
+                CoreEvent::AuthFailed {
+                    session_id,
+                    profile_id,
+                    message,
+                } => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
                         tab.status = Some(format!("认证失败: {message}"));
+                    }
+                    if !profile_id.is_empty() {
+                        let name = self.profile_name_by_id(&profile_id);
+                        self.auth_retry = Some(AuthRetry {
+                            profile_id,
+                            name,
+                            password: String::new(),
+                            error: message,
+                        });
                     }
                 }
                 CoreEvent::HostKeyPrompt(prompt) => {
@@ -1318,11 +1565,17 @@ impl eframe::App for PocApp {
         if let Some(dialog) = self.profile_dialog.take() {
             let mut open = true;
             let mut launch: Option<(String, String)> = None;
+            let mut edit: Option<ProfileSessionView> = None;
+            let mut delete: Option<String> = None;
+            let mut new_profile = false;
             egui::Window::new("会话档案")
                 .collapsible(false)
                 .resizable(true)
                 .open(&mut open)
                 .show(&ctx, |ui| {
+                    if ui.button("新建档案…").clicked() {
+                        new_profile = true;
+                    }
                     if dialog.tree.sessions.is_empty() {
                         ui.label("没有已保存的档案");
                     }
@@ -1332,13 +1585,191 @@ impl eframe::App for PocApp {
                             if ui.button("启动").clicked() {
                                 launch = Some((profile.id.clone(), profile.name.clone()));
                             }
+                            if ui.button("编辑").clicked() {
+                                edit = Some(profile.clone());
+                            }
+                            if ui.button("删除").clicked() {
+                                delete = Some(profile.id.clone());
+                            }
                         });
                     }
                 });
-            if let Some((id, name)) = launch {
+            if new_profile {
+                self.profile_form = Some(ProfileForm::new());
+            } else if let Some(profile) = edit {
+                self.profile_form = Some(ProfileForm::from_view(&profile));
+            } else if let Some(id) = delete {
+                self.delete_profile_by_id(id);
+            } else if let Some((id, name)) = launch {
                 self.add_profile_tab(&ctx, id, name);
             } else if open {
                 self.profile_dialog = Some(dialog);
+            }
+        }
+
+        if let Some(mut form) = self.profile_form.take() {
+            let mut open = true;
+            let mut save = false;
+            let mut cancel = false;
+            let title = if form.id.is_some() {
+                "编辑档案"
+            } else {
+                "新建档案"
+            };
+            egui::Window::new(title)
+                .collapsible(false)
+                .resizable(true)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("名称");
+                        ui.text_edit_singleline(&mut form.name);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("协议");
+                        for protocol in ["ssh", "telnet", "serial", "local"] {
+                            ui.selectable_value(
+                                &mut form.protocol,
+                                protocol.to_string(),
+                                protocol,
+                            );
+                        }
+                    });
+                    match form.protocol.as_str() {
+                        "ssh" | "telnet" => {
+                            ui.horizontal(|ui| {
+                                ui.label("主机");
+                                ui.text_edit_singleline(&mut form.host);
+                                ui.label("端口");
+                                ui.text_edit_singleline(&mut form.port);
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("用户名");
+                                ui.text_edit_singleline(&mut form.username);
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("密码");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut form.password)
+                                        .password(true),
+                                );
+                            });
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut form.remember_password, "记住密码");
+                                if form.has_stored_password {
+                                    ui.label("留空可保留已存密码");
+                                }
+                            });
+                            if form.protocol == "ssh" {
+                                ui.horizontal(|ui| {
+                                    ui.label("私钥路径");
+                                    ui.text_edit_singleline(&mut form.private_key);
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("私钥口令");
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut form.passphrase)
+                                            .password(true),
+                                    );
+                                });
+                            }
+                        }
+                        "serial" => {
+                            ui.horizontal(|ui| {
+                                ui.label("串口");
+                                ui.text_edit_singleline(&mut form.serial_port);
+                                ui.label("波特率");
+                                ui.text_edit_singleline(&mut form.baud_rate);
+                            });
+                        }
+                        "local" => {
+                            ui.horizontal(|ui| {
+                                ui.label("Shell 路径（留空系统默认）");
+                                ui.text_edit_singleline(&mut form.shell);
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("启动参数");
+                                ui.text_edit_singleline(&mut form.shell_args);
+                            });
+                        }
+                        _ => {}
+                    }
+                    if !form.error.is_empty() {
+                        ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &form.error);
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("保存").clicked() {
+                            save = true;
+                        }
+                        if ui.button("取消").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if save {
+                self.save_profile_form(form);
+            } else if open && !cancel {
+                self.profile_form = Some(form);
+            }
+        }
+
+        if let Some(mut retry) = self.auth_retry.take() {
+            let mut open = true;
+            let mut submit = false;
+            let mut cancel = false;
+            egui::Window::new("SSH 认证失败")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    ui.label(format!("档案「{}」认证失败。", retry.name));
+                    if !retry.error.is_empty() {
+                        ui.colored_label(egui::Color32::from_rgb(255, 170, 80), &retry.error);
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label("新密码");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut retry.password).password(true),
+                        );
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button("重试").clicked() {
+                            submit = true;
+                        }
+                        if ui.button("取消").clicked() {
+                            cancel = true;
+                        }
+                    });
+                });
+            if submit {
+                if retry.password.is_empty() {
+                    retry.error = "请输入密码".to_string();
+                    self.auth_retry = Some(retry);
+                } else {
+                    let result = self.rt.block_on(xtshell_core::connector::launch_from_profile(
+                        self.core.clone(),
+                        self.profiles.clone(),
+                        self.mgr.clone(),
+                        retry.profile_id.clone(),
+                        Some(retry.password.clone()),
+                        None,
+                        None,
+                    ));
+                    match result {
+                        Ok(session_id) => {
+                            let title = format!("SSH 档案 {}", retry.name);
+                            self.push_tab(&ctx, session_id, title);
+                            self.status.clear();
+                        }
+                        Err(err) => {
+                            retry.error = format!("重试失败: {err}");
+                            retry.password.clear();
+                            self.auth_retry = Some(retry);
+                        }
+                    }
+                }
+            } else if open && !cancel {
+                self.auth_retry = Some(retry);
             }
         }
 

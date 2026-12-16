@@ -42,6 +42,14 @@ Verified in this POC:
 - Microsoft Pinyin on Windows: inline preedit overlay + candidate window observed; Enter committed
   composition text to the SSH session (mock server received `ABC` + CR).
 - Profile launch via core `launch_from_profile` (visual check: a saved local profile opens a second tab).
+- Profile editor dialog: `档案…` now lists profiles with 启动/编辑/删除 and 新建档案…; the form covers name,
+  protocol (ssh/telnet/serial/local), host/port/user/password, remember-password (a blank password preserves a
+  stored secret), SSH private key + passphrase, serial port/baud, and local shell + args, preserving folder on edit.
+  Creating a local profile through the UI was verified in `sessions.yaml` (`profile saved: ...`); edit/delete are
+  wired to the same store but were not separately clicked through.
+- Credential re-entry: a profile launched without a stored credential raises `SSH 认证失败` with the profile name
+  and error; entering the password and pressing 重试 opens a new connected SSH tab (mock server logged auth ok,
+  PTY and window-change; tab titled `SSH 档案 <name>`).
 - Keyboard focus fix: the terminal only takes focus when clicked/new tab, instead of surrendering/stealing
   focus every frame; dialog and panel text fields keep keyboard focus (verified by pasting paths into SFTP fields).
 - SFTP side panel E2E verified against a local Node ssh2 SFTP server: connect/list root, enter `/docs`,
@@ -60,7 +68,8 @@ Not yet done / remaining:
 
 - SFTP delete/rename UI.
 - ZMODEM send-direction / conflict-resolution / cancelled-transfer end-to-end tests.
-- Profile CRUD/editor and credential re-entry flow (POC lists and launches existing profiles only).
+- POC profile editor covers basic connection fields only (folder selection, forwards/SOCKS5, terminal appearance
+  remain core-only); edit/delete UI click-through not separately verified.
 - Manual host-key prompt accept/reject button test (auto-accept path verified).
 - Linux fcitx/ibus IME verification; Windows clipboard copy/paste automation; release throughput benchmarks;
   wgpu vs glow comparison.
@@ -68,4 +77,5 @@ Not yet done / remaining:
 ## Layout
 
 - `xtshell-terminal/` - forked egui terminal widget with external byte feed.
-- `egui-poc/` - eframe demo backed by `crates/xtshell-core` (local PTY + SSH tabs, host-key prompt, profile launcher).
+- `egui-poc/` - eframe demo backed by `crates/xtshell-core` (local PTY + SSH tabs, host-key/auth prompts,
+  profile editor, SFTP panel, ZMODEM dialogs).
