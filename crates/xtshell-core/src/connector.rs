@@ -214,9 +214,25 @@ fn make_closed_signal(
         runtime.host_key_gate.cancel(&id);
         let mgr2 = mgr.clone();
         let id2 = id.clone();
-        tokio::spawn(async move {
-            let mut g = mgr2.lock().await;
-            let _ = g.mark_closed(&id2);
-        });
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let mut g = mgr2.lock().await;
+                let _ = g.mark_closed(&id2);
+            });
+        } else {
+            // Local PTY closed callbacks can run on a dedicated waiter thread
+            // outside any Tokio runtime; spawn a tiny runtime for the mark.
+            std::thread::spawn(move || {
+                if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    runtime.block_on(async move {
+                        let mut g = mgr2.lock().await;
+                        let _ = g.mark_closed(&id2);
+                    });
+                }
+            });
+        }
     })
 }
