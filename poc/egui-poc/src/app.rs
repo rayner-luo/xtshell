@@ -76,7 +76,14 @@ impl Tab {
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         if let Ok(cwd) = std::env::current_dir() {
-            cmd.cwd(cwd);
+            // cmd.exe rejects UNC paths (e.g. when launched from WSL) as cwd.
+            #[cfg(windows)]
+            let skip_unc = cwd.to_string_lossy().starts_with("\\\\");
+            #[cfg(not(windows))]
+            let skip_unc = false;
+            if !skip_unc {
+                cmd.cwd(cwd);
+            }
         }
 
         let child = pair

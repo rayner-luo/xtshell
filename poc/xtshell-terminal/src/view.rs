@@ -34,6 +34,7 @@ pub struct TerminalViewState {
     is_dragged: bool,
     scroll_pixels: f32,
     current_mouse_position_on_grid: TerminalGridPoint,
+    preedit: String,
 }
 
 pub struct TerminalView<'a> {
@@ -133,14 +134,25 @@ impl<'a> TerminalView<'a> {
     }
 
     fn process_input(self, layout: &Response, state: &mut TerminalViewState) -> Self {
-        if !layout.has_focus() || !layout.contains_pointer() {
+        if !layout.has_focus() {
+            state.preedit.clear();
             return self;
         }
+        let pointer_inside = layout.contains_pointer();
 
         let modifiers = layout.ctx.input(|i| i.modifiers);
         let events = layout.ctx.input(|i| i.events.clone());
         for event in events {
             let mut input_actions = vec![];
+            let is_pointer_event = matches!(
+                event,
+                egui::Event::MouseWheel { .. }
+                    | egui::Event::PointerButton { .. }
+                    | egui::Event::PointerMoved(_)
+            );
+            if is_pointer_event && !pointer_inside {
+                continue;
+            }
 
             match event {
                 egui::Event::Text(_)
@@ -152,10 +164,16 @@ impl<'a> TerminalView<'a> {
                     &self.bindings_layout,
                     modifiers,
                 )),
-                // IME 提交的文本（中文/日文等）。预编辑串暂不在终端内绘制。
-                egui::Event::Ime(egui::ImeEvent::Commit(text)) => input_actions.push(
-                    InputAction::BackendCall(BackendCommand::Write(text.into_bytes())),
-                ),
+                egui::Event::Ime(egui::ImeEvent::Preedit { text, .. }) => {
+                    state.preedit = text;
+                }
+                // IME 提交的文本（中文/日文等）。
+                egui::Event::Ime(egui::ImeEvent::Commit(text)) => {
+                    state.preedit.clear();
+                    input_actions.push(InputAction::BackendCall(BackendCommand::Write(
+                        text.into_bytes(),
+                    )));
+                }
                 egui::Event::MouseWheel { unit, delta, .. } => input_actions.push(
                     process_mouse_wheel(state, self.font.font_type().size, unit, delta),
                 ),
@@ -204,6 +222,31 @@ impl<'a> TerminalView<'a> {
         let cell_height = content.terminal_size.cell_height as f32;
         let cell_width = content.terminal_size.cell_width as f32;
         let global_bg = self.theme.get_color(Color::Named(NamedColor::Background));
+
+        if layout.has_focus() {
+            let cursor_point = content.grid.cursor.point;
+            let cursor_y = layout_min.y
+                + cell_height * (cursor_point.line.0 + content.grid.display_offset() as i32) as f32;
+            let cursor_rect = Rect::from_min_size(
+                Pos2::new(
+                    layout_min.x + cell_width * cursor_point.column.0 as f32,
+                    cursor_y,
+                ),
+                Vec2::new(cell_width, cell_height),
+            );
+            layout.ctx.output_mut(|o| {
+                o.ime = Some(egui::output::IMEOutput {
+                    purpose: egui::IMEPurpose::Terminal,
+                    rect: layout.rect,
+                    cursor_rect,
+                    should_interrupt_composition: false,
+                });
+            });
+        } else {
+            layout.ctx.output_mut(|o| {
+                o.ime = None;
+            });
+        }
 
         let mut shapes = vec![Shape::Rect(RectShape::filled(
             Rect::from_min_max(layout_min, layout_max),
@@ -302,6 +345,46 @@ impl<'a> TerminalView<'a> {
                         fg,
                     )
                 }));
+            }
+        }
+
+        if !state.preedit.is_empty() {
+            let cursor_point = content.grid.cursor.point;
+            let line_num = cursor_point.line.0 + content.grid.display_offset() as i32;
+            let mut x = layout_min.x + cell_width * cursor_point.column.0 as f32;
+            let y = layout_min.y + cell_height * line_num as f32;
+            let fg = self.theme.get_color(Color::Named(NamedColor::Foreground));
+            let bg = self.theme.get_color(Color::Named(NamedColor::Background));
+            let preedit = state.preedit.clone();
+            for ch in preedit.chars() {
+                let cell_w = if ch.is_ascii() {
+                    cell_width
+                } else {
+                    cell_width * 2.0
+                };
+                shapes.push(Shape::Rect(RectShape::filled(
+                    Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell_w + 1.0, cell_height)),
+                    CornerRadius::ZERO,
+                    bg,
+                )));
+                shapes.push(painter.fonts_mut(|fonts| {
+                    Shape::text(
+                        fonts,
+                        Pos2::new(x + cell_w / 2.0, y),
+                        Align2::CENTER_TOP,
+                        ch,
+                        self.font.font_type(),
+                        fg,
+                    )
+                }));
+                shapes.push(Shape::LineSegment {
+                    points: [
+                        Pos2::new(x, y + cell_height - 1.0),
+                        Pos2::new(x + cell_w, y + cell_height - 1.0),
+                    ],
+                    stroke: Stroke::new(1.0, fg),
+                });
+                x += cell_w;
             }
         }
 

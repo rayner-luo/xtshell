@@ -31,16 +31,18 @@ Verified in this POC:
 - SSH tab: password auth, PTY + shell, output feed, input write, resize (window-change).
   Verified against a local Node `ssh2` mock server (connect/auth/data/input echo/resize).
   Host key verification is intentionally accept-all and authentication is password-only for POC.
+- Native Windows release build (via `cargo xwin build --release --target x86_64-pc-windows-msvc`)
+  runs on Windows: cmd.exe ConPTY, CJK `simhei.ttf` font, ASCII input/echo, UNC cwd guard.
+- IME: terminal sets egui `IMEOutput` (`IMEPurpose::Terminal`), accepts `ImeEvent::Commit`,
+  and draws a basic inline preedit overlay.
 
 Not yet done:
 
-- Real IME preedit rendering (the `ImeEvent::Commit` path is wired; fcitx/ibus and Windows IME
-  still need manual testing).
-- Visual confirmation of the SSH tab on a clean desktop (the WSLg RDP window got stuck during
-  the SSH visual check; local PTY rendering was confirmed visually, and SSH data/input/resize
-  were confirmed via the mock server).
-- Windows build/run of the POC (cross-build and native WebView-free test).
+- Manual real-IME verification under Microsoft Pinyin and Linux fcitx/ibus (the automated WSLg /
+  SendKeys runs are not a reliable IME-composition test). Preedit overlay is minimal.
+- Clipboard copy/paste on native Windows was not reliably automated (Linux copy/paste was verified).
 - Release-mode throughput/latency benchmarks; wgpu vs glow comparison.
+- SSH visual verification on native Windows (transport is shared and was verified on Linux).
 - Host-key verification/known_hosts, key auth, and SFTP/ZMODEM are out of P0 scope.
 
 ## Layout
