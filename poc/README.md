@@ -50,12 +50,16 @@ Verified in this POC:
   Delete/rename UI is not wired yet.
 - ZMODEM dialogs: ask-dir, ask-files, unknown-direction and conflict prompts are wired to core ZMODEM.
   A mock SSH server injects a ZRQINIT needle: the POC shows the unknown-direction prompt, and choosing
-  receive opens the directory prompt. Real lrzsz receive/send/conflict transfers are not yet tested.
+  receive opens the directory prompt.
+- ZMODEM receive E2E with real lrzsz (core-level probe `poc/egui-poc/examples/zmodem_probe.rs`):
+  local PTY + `sz -b` sent a 100,000-byte binary file, the core receiver auto-started on the ask-dir
+  event, progress events fired, and the saved file matched byte-for-byte (`ZMODEM_RX_OK`).
+  ZMODEM send (rz peer), conflict resolution and cancellation are not yet tested end-to-end.
 
 Not yet done / remaining:
 
 - SFTP delete/rename UI.
-- ZMODEM end-to-end lrzsz transfer/conflict test, and cleanup of cancelled transfers.
+- ZMODEM send-direction / conflict-resolution / cancelled-transfer end-to-end tests.
 - Profile CRUD/editor and credential re-entry flow (POC lists and launches existing profiles only).
 - Manual host-key prompt accept/reject button test (auto-accept path verified).
 - Linux fcitx/ibus IME verification; Windows clipboard copy/paste automation; release throughput benchmarks;
