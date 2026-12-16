@@ -13,14 +13,20 @@ impl XtShellApp {
             return;
         }
         let sid = session_id.to_string();
-        match xtshell_core::zmodem::start_receiver(
-            self.core.events.clone(),
-            self.core.data_dir.clone(),
-            self.mgr.clone(),
-            &self.core.zmodem,
-            &sid,
-            Some(dir_path.to_string_lossy().into_owned()),
-        ) {
+        // start_receiver uses tokio::spawn internally; enter our runtime context
+        // because this method is called from the egui UI thread.
+        let result = {
+            let _runtime = self.rt.enter();
+            xtshell_core::zmodem::start_receiver(
+                self.core.events.clone(),
+                self.core.data_dir.clone(),
+                self.mgr.clone(),
+                &self.core.zmodem,
+                &sid,
+                Some(dir_path.to_string_lossy().into_owned()),
+            )
+        };
+        match result {
             Ok(()) => {
                 self.zmodem_status = format!("ZMODEM 接收已开始 -> {}", dir_path.display());
                 self.status.clear();
@@ -35,13 +41,19 @@ impl XtShellApp {
             return;
         }
         let sid = session_id.to_string();
-        match xtshell_core::zmodem::start_sender(
-            self.core.events.clone(),
-            self.mgr.clone(),
-            &self.core.zmodem,
-            &sid,
-            paths,
-        ) {
+        // start_sender uses tokio::spawn internally; enter our runtime context
+        // because this method is called from the egui UI thread.
+        let result = {
+            let _runtime = self.rt.enter();
+            xtshell_core::zmodem::start_sender(
+                self.core.events.clone(),
+                self.mgr.clone(),
+                &self.core.zmodem,
+                &sid,
+                paths,
+            )
+        };
+        match result {
             Ok(()) => {
                 self.zmodem_status = "ZMODEM 发送已开始".to_string();
                 self.status.clear();

@@ -41,6 +41,8 @@ cargo run --bin xtshell2
 - ZMODEM 直接原生选择：远端 `sz`（本端接收）检测到后立即弹出目录选择框并开始接收；远端 `rz`（本端发送）
   立即弹出多文件选择框并开始发送；取消原生选择框会取消本次传输。方向未知的兜底弹窗按钮也直接打开对应原生
   选择框，不再出现路径文本框和「开始接收/开始发送」中间页；同名冲突裁决窗口保留。
+- 修复选择 ZMODEM 目录/文件后程序自动退出：start_receiver/start_sender 内部调用 tokio::spawn，之前直接在
+  egui UI 线程调用缺少 Tokio 运行时上下文而 panic；现在调用前用 self.rt.enter() 进入运行时上下文。
 - Windows 构建使用 GUI 子系统（main.rs 的 windows_subsystem = "windows"），启动不再附带命令行窗口；
   桌面 UPX 便携包 PE Subsystem 验证为 Windows GUI（2）。
 
