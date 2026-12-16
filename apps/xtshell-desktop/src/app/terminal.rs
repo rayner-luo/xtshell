@@ -7,6 +7,8 @@ use super::theme::{
 
 /// 1.0 `.tab-close`: 16x16 transparent button, 10px muted glyph, rounded hover fill.
 const TAB_ARROW_WIDTH: f32 = 24.0;
+const TAB_ARROW_GAP: f32 = 8.0;
+const TAB_RIGHT_INSET: f32 = 6.0;
 const TAB_SCROLL_STEP: f32 = 220.0;
 
 /// Arrow buttons at both ends of the tab strip for scrolling hidden tabs into view.
@@ -131,7 +133,14 @@ impl XtShellApp {
                 egui::vec2(ui.available_width(), TAB_BAR_HEIGHT),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
-                    let viewport_width = (ui.available_width() - TAB_ARROW_WIDTH * 2.0).max(40.0);
+                    // Manage the arrow/tab spacing explicitly so the right arrow can
+                    // sit slightly inset from the panel's right edge without clipping.
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let viewport_width = (ui.available_width()
+                        - TAB_ARROW_WIDTH * 2.0
+                        - TAB_ARROW_GAP
+                        - TAB_RIGHT_INSET)
+                        .max(40.0);
                     if terminal_tab_arrow_button(
                         ui,
                         "‹",
@@ -140,6 +149,7 @@ impl XtShellApp {
                     ) {
                         tab_scroll_x = (tab_scroll_x - TAB_SCROLL_STEP).max(0.0);
                     }
+                    ui.add_space(TAB_ARROW_GAP);
                     let mut active_tab_rect: Option<egui::Rect> = None;
                     let scroll_output = egui::ScrollArea::horizontal()
                         .id_salt("poc-terminal-tab-scroll")
@@ -152,6 +162,7 @@ impl XtShellApp {
                         .horizontal_scroll_offset(tab_scroll_x)
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
                     for (index, tab) in self.tabs.iter().enumerate() {
                         let (state_icon, state_color) = if tab.closed {
                             ("✗", egui::Color32::from_rgb(220, 90, 90))
@@ -231,6 +242,7 @@ impl XtShellApp {
                         }
                     }
                     tab_scroll_x = tab_scroll_x.clamp(0.0, tab_scroll_max_x);
+                    ui.add_space(TAB_RIGHT_INSET);
                     if terminal_tab_arrow_button(
                         ui,
                         "›",
