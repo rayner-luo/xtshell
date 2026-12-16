@@ -36,6 +36,8 @@ cargo run --bin xtshell2
 
 当前已在 2.0 上验证/实现:
 
+- SFTP 面板：加载成功后不再显示「就绪」状态文字；文件列表 ScrollArea 去掉 300px 高度上限并撑满剩余高度；
+  「..」目录条目单击即返回上级目录（原为双击）。
 - 终端键盘焦点：TerminalView 获得焦点时设置 EventFilter（tab / 方向键 / escape 全部锁定），Tab/Shift+Tab
   作为 `\t` 发送给 shell 实现补全，不再把焦点切换到菜单或其他控件。
 - ZMODEM 直接原生选择：远端 `sz`（本端接收）检测到后立即弹出目录选择框并开始接收；远端 `rz`（本端发送）

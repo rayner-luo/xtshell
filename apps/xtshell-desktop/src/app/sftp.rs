@@ -393,14 +393,16 @@ pub(super) fn show_sftp_panel_ui(
         ui.label(&panel.progress);
     }
     ui.separator();
+    let list_height = ui.available_height();
     egui::ScrollArea::vertical()
         .id_salt("poc-sftp-list")
-        .max_height(300.0)
+        .max_height(list_height)
+        .auto_shrink([false, false])
         .show(ui, |ui| {
             let path = panel.path.clone();
             if path != "/" {
                 let parent = ui.selectable_label(false, "📁 ..");
-                if parent.double_clicked() {
+                if parent.clicked() {
                     sftp_action = Some(SftpAction::Up);
                 }
             }

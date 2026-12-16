@@ -201,7 +201,7 @@ impl XtShellApp {
                                 panel.status = format!("SFTP 错误: {error}");
                             } else {
                                 panel.entries = entries;
-                                panel.status = "就绪".to_string();
+                                panel.status.clear();
                             }
                         }
                     }
