@@ -4,6 +4,39 @@ use super::theme::{
     TAB_BAR_HEIGHT,
 };
 
+/// 1.0 `.tab-close`: 16x16 transparent button, 10px muted glyph, rounded hover fill.
+fn terminal_tab_close_button(ui: &mut egui::Ui, tip: &str) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::click());
+    let hovered = response.hovered();
+    let dark = ui.visuals().dark_mode;
+    let muted = ui.visuals().weak_text_color();
+    let hover_color = ui.visuals().text_color();
+    let hover_bg = if dark {
+        egui::Color32::from_rgb(0x44, 0x44, 0x44)
+    } else {
+        egui::Color32::from_rgb(0xbc, 0xbc, 0xbf)
+    };
+    if hovered {
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(3),
+            hover_bg,
+        );
+    }
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "✕",
+        egui::FontId::proportional(10.0),
+        if hovered { hover_color } else { muted },
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(tip)
+        .clicked()
+}
+
 impl XtShellApp {
     pub(super) fn show_terminal_area(&mut self, ui: &mut egui::Ui, req_tx: &UnboundedSender<UiRequest>) {
         let defaults_font = self.defaults.font_family.clone();
@@ -49,7 +82,7 @@ impl XtShellApp {
                         if ui.selectable_label(self.active == index, &tab.title).clicked() {
                             select_tab = Some(index);
                         }
-                        if ui.small_button("✕").on_hover_text(tr("关闭")).clicked() {
+                        if terminal_tab_close_button(ui, tr("关闭")) {
                             close_tab = Some(index);
                         }
                         ui.separator();

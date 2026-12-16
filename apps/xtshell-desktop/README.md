@@ -36,6 +36,7 @@ cargo run --bin xtshell2
 
 当前已在 2.0 上验证/实现:
 
+- 终端标签关闭按钮按 1.0 tab-close 样式实现：16x16 透明热区、10px 弱化 ✕、点击悬停时文字变亮并显示 3px 圆角浅灰底，不再使用默认 small_button。
 - 多语言界面：设置 → 语言 支持简体中文（zh-CN，默认）、繁體中文（zh-TW）和 English（en），选择后立即生效并写入
   settings.json 的 language 字段；主菜单/工具栏提示、侧栏、终端标签栏、各类对话框、档案表单、SFTP 右键菜单和提示、
   ZMODEM 提示与应用状态消息均通过 i18n.rs 内嵌翻译表本地化（繁体由 OpenCC 转换生成）；新增语言图标资源 language.png。
