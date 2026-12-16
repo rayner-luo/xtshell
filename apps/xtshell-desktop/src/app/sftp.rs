@@ -254,6 +254,7 @@ impl XtShellApp {
             SftpAction::Up => {
                 let path = parent_remote_path(&current_path);
                 panel.path = path.clone();
+                panel.path_input = path.clone();
                 panel.status = "加载中…".to_string();
                 Some(SftpJob::List {
                     session_id,
@@ -262,6 +263,7 @@ impl XtShellApp {
             }
             SftpAction::OpenDir(path) => {
                 panel.path = path.clone();
+                panel.path_input = path.clone();
                 panel.status = "加载中…".to_string();
                 Some(SftpJob::List {
                     session_id,
@@ -369,25 +371,21 @@ pub(super) fn show_sftp_panel_ui(
             }
         }};
     }
-    ui.horizontal(|ui| {
-        ui.strong("SFTP");
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("关闭 SFTP").clicked() {
-                sftp_action = Some(SftpAction::Close);
-            }
-        });
-    });
-    let path_label = format!("\u{200E}{}", panel.path);
     let path_response = ui.add(
-        egui::Label::new(
-            egui::RichText::new(path_label).color(ui.visuals().weak_text_color()),
-        )
-        .sense(egui::Sense::click())
-        .truncate(),
+        egui::TextEdit::singleline(&mut panel.path_input)
+            .id_salt("poc-sftp-path-input")
+            .hint_text("/")
+            .desired_width(ui.available_width()),
     );
-    path_response.context_menu(|ui| {
-        sftp_dir_menu!(ui, sftp_action, sftp_input_request);
-    });
+    if path_response.lost_focus() {
+        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let path = panel.path_input.trim();
+            let path = if path.is_empty() { "/" } else { path }.to_string();
+            sftp_action = Some(SftpAction::OpenDir(path));
+        } else {
+            panel.path_input = panel.path.clone();
+        }
+    }
     if !panel.status.is_empty() {
         ui.colored_label(egui::Color32::from_rgb(255, 170, 80), &panel.status);
     }

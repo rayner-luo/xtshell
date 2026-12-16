@@ -1,7 +1,7 @@
 use super::*;
 use super::sftp::{parent_remote_path, remote_join, show_sftp_panel_ui};
 use super::menu::{context_menu_row, menu_popup_style};
-use super::theme::{dialog_button, dialog_footer, TAB_BAR_HEIGHT};
+use super::theme::{dialog_button, dialog_footer};
 
 impl XtShellApp {
     pub(super) fn handle_profile_action(&mut self, ctx: &egui::Context, action: ProfileTreeAction) {
@@ -168,29 +168,32 @@ impl XtShellApp {
         let expanded_panel = egui::Panel::left("poc-sidebar")
             .resizable(true)
             .default_size(self.sidebar_width)
-            // Match the central panel's 8px inner margin so both header dividers sit on the same y.
+            // Keep content inset consistent with the former header layout.
             .frame(
                 egui::Frame::side_top_panel(ui.style())
                     .inner_margin(egui::Margin::same(8)),
             )
             .show(ui, |ui| {
                 ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), TAB_BAR_HEIGHT),
+                    egui::vec2(ui.available_width(), 44.0),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
-                        if ui
-                            .selectable_label(sidebar_tab == SidebarTab::Sessions, "会话")
-                            .clicked()
-                        {
-                            sidebar_tab = SidebarTab::Sessions;
-                        }
-                        ui.add_enabled_ui(active_protocol == "ssh", |ui| {
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
                             if ui
-                                .selectable_label(sidebar_tab == SidebarTab::Sftp, "SFTP")
+                                .selectable_label(sidebar_tab == SidebarTab::Sessions, "会话")
                                 .clicked()
                             {
-                                sidebar_tab = SidebarTab::Sftp;
+                                sidebar_tab = SidebarTab::Sessions;
                             }
+                            ui.add_enabled_ui(active_protocol == "ssh", |ui| {
+                                if ui
+                                    .selectable_label(sidebar_tab == SidebarTab::Sftp, "SFTP")
+                                    .clicked()
+                                {
+                                    sidebar_tab = SidebarTab::Sftp;
+                                }
+                            });
                         });
                         ui.with_layout(
                             egui::Layout::right_to_left(egui::Align::Center),

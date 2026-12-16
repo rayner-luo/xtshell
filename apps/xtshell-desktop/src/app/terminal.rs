@@ -14,14 +14,26 @@ impl XtShellApp {
         let mut close_tab: Option<usize> = None;
         let mut focus_terminal = self.focus_terminal;
         self.focus_terminal = false;
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::central_panel(ui.style()).inner_margin(egui::Margin {
+                    left: 8,
+                    right: 8,
+                    top: 2,
+                    bottom: 8,
+                }),
+            )
+            .show(ui, |ui| {
             if self.tabs.is_empty() {
                 ui.centered_and_justified(|ui| {
                     ui.label("⌨\n新建会话 (Ctrl+N)");
                 });
                 return;
             }
-            ui.allocate_ui_with_layout(
+            // Control the gap below the tab bar explicitly: no item spacing around
+            // the header and a compact divider/terminal top padding.
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let header = ui.allocate_ui_with_layout(
                 egui::vec2(ui.available_width(), TAB_BAR_HEIGHT),
                 egui::Layout::left_to_right(egui::Align::Center),
                 |ui| {
@@ -44,7 +56,13 @@ impl XtShellApp {
                     }
                 },
             );
-            ui.separator();
+            let header_rect = header.response.rect;
+            ui.painter().hline(
+                header_rect.left()..=header_rect.right(),
+                header_rect.bottom(),
+                ui.visuals().widgets.noninteractive.bg_stroke,
+            );
+            ui.add_space(2.0);
             let active = self.active.min(self.tabs.len() - 1);
             if let Some(tab) = self.tabs.get_mut(active) {
                 let family_value = tab.font_family.as_deref().unwrap_or(&defaults_font);

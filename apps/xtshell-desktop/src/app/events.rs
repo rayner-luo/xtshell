@@ -195,6 +195,7 @@ impl XtShellApp {
                     if let Some(panel) = self.sftp.as_mut() {
                         if panel.session_id == session_id {
                             panel.path = path;
+                            panel.path_input = panel.path.clone();
                             if let Some(error) = error {
                                 panel.entries.clear();
                                 panel.status = format!("SFTP 错误: {error}");

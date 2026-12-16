@@ -738,6 +738,7 @@ impl ProfileForm {
 struct SftpPanel {
     session_id: String,
     path: String,
+    path_input: String,
     entries: Vec<SftpEntryDto>,
     status: String,
     progress: String,
@@ -748,7 +749,8 @@ impl SftpPanel {
     fn new(session_id: String, path: String) -> Self {
         Self {
             session_id,
-            path,
+            path: path.clone(),
+            path_input: path,
             entries: Vec::new(),
             status: "正在连接…".to_string(),
             progress: String::new(),
@@ -786,6 +788,7 @@ enum SftpJob {
 enum SftpAction {
     Up,
     OpenDir(String),
+    #[allow(dead_code)]
     Close,
     Mkdir(String),
     Rename { old: String, new: String },
