@@ -115,10 +115,11 @@ impl<'a> TerminalView<'a> {
     }
 
     fn focus(self, layout: &Response) -> Self {
+        // Only request focus when explicitly asked. Never surrender focus here:
+        // the app decides when the terminal should take focus so text fields in
+        // dialogs/side panels can keep keyboard focus.
         if self.has_focus {
             layout.request_focus();
-        } else {
-            layout.surrender_focus();
         }
 
         self

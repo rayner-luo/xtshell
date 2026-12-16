@@ -22,6 +22,7 @@ pub struct PocApp {
     ctx: egui::Context,
     tabs: Vec<Tab>,
     active: usize,
+    focus_terminal: bool,
     next_ui_id: u64,
     local_count: u32,
     status: String,
@@ -420,6 +421,7 @@ impl PocApp {
             ctx: cc.egui_ctx.clone(),
             tabs: Vec::new(),
             active: 0,
+            focus_terminal: true,
             next_ui_id: 0,
             local_count: 0,
             status: String::new(),
@@ -475,6 +477,7 @@ impl PocApp {
             status: None,
         });
         self.active = self.tabs.len() - 1;
+        self.focus_terminal = true;
     }
 
     fn add_local_tab(&mut self, ctx: &egui::Context) {
@@ -1107,6 +1110,7 @@ impl eframe::App for PocApp {
 
         if let Some(index) = select_tab {
             self.active = index;
+            self.focus_terminal = true;
         }
         if add_local {
             self.add_local_tab(&ctx);
@@ -1213,6 +1217,8 @@ impl eframe::App for PocApp {
             self.handle_sftp_action(action);
         }
 
+        let mut focus_terminal = self.focus_terminal;
+        self.focus_terminal = false;
         egui::CentralPanel::default().show(ui, |ui| {
             if self.tabs.is_empty() {
                 ui.centered_and_justified(|ui| {
@@ -1223,10 +1229,14 @@ impl eframe::App for PocApp {
             let active = self.active.min(self.tabs.len() - 1);
             if let Some(tab) = self.tabs.get_mut(active) {
                 let terminal = TerminalView::new(ui, &mut tab.backend)
-                    .set_focus(true)
+                    .set_focus(false)
                     .set_font(TerminalFont::default())
                     .set_theme(TerminalTheme::default());
-                ui.add(terminal);
+                let response = ui.add(terminal);
+                if response.clicked() || focus_terminal {
+                    response.request_focus();
+                    focus_terminal = false;
+                }
                 tab.resize_if_needed(&req_tx);
             }
         });

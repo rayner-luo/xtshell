@@ -42,17 +42,19 @@ Verified in this POC:
 - Microsoft Pinyin on Windows: inline preedit overlay + candidate window observed; Enter committed
   composition text to the SSH session (mock server received `ABC` + CR).
 - Profile launch via core `launch_from_profile` (visual check: a saved local profile opens a second tab).
-- SFTP side panel in the POC: remote path, refresh/up, directory/file list, mkdir, upload (local path + overwrite flag)
-  and download controls, wired to core SFTP; progress and result events update the panel. Visual check:
-  the panel opens and reports an error for a non-SSH session. End-to-end SFTP operations against a real SFTP
-  server are not yet tested.
+- Keyboard focus fix: the terminal only takes focus when clicked/new tab, instead of surrendering/stealing
+  focus every frame; dialog and panel text fields keep keyboard focus (verified by pasting paths into SFTP fields).
+- SFTP side panel E2E verified against a local Node ssh2 SFTP server: connect/list root, enter `/docs`,
+  mkdir `newdir`, upload a 19-byte local file (server file matches), download it back (byte-identical),
+  with progress/status events updating the panel. A non-SSH session reports the expected error.
+  Delete/rename UI is not wired yet.
 - ZMODEM dialogs: ask-dir, ask-files, unknown-direction and conflict prompts are wired to core ZMODEM.
   A mock SSH server injects a ZRQINIT needle: the POC shows the unknown-direction prompt, and choosing
   receive opens the directory prompt. Real lrzsz receive/send/conflict transfers are not yet tested.
 
 Not yet done / remaining:
 
-- SFTP end-to-end test against a real SFTP server (browse/mkdir/upload/download/progress); delete/rename UI is not wired yet.
+- SFTP delete/rename UI.
 - ZMODEM end-to-end lrzsz transfer/conflict test, and cleanup of cancelled transfers.
 - Profile CRUD/editor and credential re-entry flow (POC lists and launches existing profiles only).
 - Manual host-key prompt accept/reject button test (auto-accept path verified).
