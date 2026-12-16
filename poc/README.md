@@ -47,9 +47,12 @@ Verified in this POC:
   shows a folder/profile tree sorted by name, with expand/collapse carets, child counts, folder context menu
   (新建连接/新建目录/重命名/删除), profile context menu (连接/编辑/重命名/删除), double-click folder name to
   inline-rename, double-click profile to connect, and a root/empty-area context menu (新建连接/新建目录).
-  New connections opened from a folder are saved into that folder. The old 会话档案 dialog and `档案…` top
-  button were removed. The SFTP panel moved from a right drawer into the sidebar SFTP tab. Verified visually on
-  Windows with seeded folders/profiles (Work count 2, Root SSH); drag/drop moving is not implemented yet.
+  New connections opened from a folder are saved into that folder. Folders/profiles can be dragged onto a
+  folder row or the root blank area to move them (egui DnD payload, wired to core move_folder/move_session).
+  The sidebar `«` button collapses it to a 26px vertical 会话 strip; clicking the strip expands it, and opening
+  SFTP via the top button expands the sidebar. The old 会话档案 dialog and `档案…` top button were removed. The
+  SFTP panel moved from a right drawer into the sidebar SFTP tab. Verified visually on Windows with seeded
+  folders/profiles (Work count 2, Root SSH); drag/drop and collapse clicks were compile-checked, not automated.
 - Profile editor dialog: opened from the sidebar (`新建连接`/`新建目录` or profile `编辑`); the form covers name,
   protocol (ssh/telnet/serial/local), host/port/user/password, remember-password (a blank password preserves a
   stored secret), SSH private key + passphrase, serial settings, local shell + args, terminal appearance
@@ -86,9 +89,9 @@ Verified in this POC:
 
 Not yet done / remaining:
 
-- UI interaction parity remaining: sidebar tree drag/drop moving of folders/profiles is not implemented;
-  SFTP upload/download native file dialogs were not automated; SFTP sidebar-tab layout was compile-checked
-  after the move but not re-clicked end-to-end.
+- UI interaction parity remaining: the 1.0 top MenuBar/Toolbar icon set, encoding/font/color session dialogs,
+  and disconnect/reconnect session actions are not ported yet; SFTP upload/download native file dialogs were not
+  automated; sidebar DnD/collapse and SFTP-tab layout were compile-checked but not click-automated.
 - ZMODEM send-direction / conflict-resolution / cancelled-transfer end-to-end tests.
 - Manual host-key prompt accept/reject button test (auto-accept path verified).
 - Linux fcitx/ibus IME verification; Windows clipboard copy/paste automation; release throughput benchmarks;
