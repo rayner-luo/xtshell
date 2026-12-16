@@ -6,7 +6,7 @@
 #[path = "../src/mcp.rs"]
 mod mcp;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::Arc;
 
 use xtshell_core::events::{AuthFailedEvent, EventSink};
@@ -54,15 +54,29 @@ async fn main() {
     let runtime = Arc::new(CoreRuntime::new(Arc::new(NullSink), data_dir));
     let ready = Arc::new(AtomicBool::new(false));
     let ready_for_task = ready.clone();
+    let actual_port = Arc::new(AtomicU16::new(port));
+    let actual_for_task = actual_port.clone();
     tokio::spawn(async move {
-        if let Err(err) = mcp::serve_mcp(mgr, profiles, runtime, port, ready_for_task).await {
+        if let Err(err) = mcp::serve_mcp(
+            mgr,
+            profiles,
+            runtime,
+            port,
+            ready_for_task,
+            actual_for_task,
+        )
+        .await
+        {
             eprintln!("MCP_SERVE_FAILED {err}");
             std::process::exit(1);
         }
     });
     loop {
         if ready.load(Ordering::SeqCst) {
-            println!("MCP_READY http://127.0.0.1:{port}/mcp");
+            println!(
+                "MCP_READY http://127.0.0.1:{}/mcp",
+                actual_port.load(Ordering::SeqCst)
+            );
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;

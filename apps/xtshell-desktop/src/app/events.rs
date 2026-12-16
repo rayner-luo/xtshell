@@ -194,13 +194,22 @@ impl XtShellApp {
                 CoreEvent::SftpEntries { session_id, path, entries, error } => {
                     if let Some(panel) = self.sftp.as_mut() {
                         if panel.session_id == session_id {
+                            if panel.path != path {
+                                panel.selected = None;
+                            }
                             panel.path = path;
                             panel.path_input = panel.path.clone();
                             if let Some(error) = error {
                                 panel.entries.clear();
+                                panel.selected = None;
                                 panel.status = tf("SFTP 错误: {error}", &[("error", (error).to_string())]);
                             } else {
                                 panel.entries = entries;
+                                if panel.selected.as_ref().is_some_and(|selected| {
+                                    !panel.entries.iter().any(|entry| &entry.name == selected)
+                                }) {
+                                    panel.selected = None;
+                                }
                                 panel.status.clear();
                             }
                         }

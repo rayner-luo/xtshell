@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
@@ -215,7 +215,7 @@ pub struct XtShellApp {
     about_dialog: bool,
     mcp_dialog: bool,
     mcp_ready: Arc<AtomicBool>,
-    mcp_port: u16,
+    mcp_port: Arc<AtomicU16>,
     log_dialog: bool,
     network_dialog: bool,
     profile_form: Option<ProfileForm>,
@@ -752,6 +752,7 @@ struct SftpPanel {
     path: String,
     path_input: String,
     entries: Vec<SftpEntryDto>,
+    selected: Option<String>,
     status: String,
     progress: String,
     input_dialog: Option<SftpInputDialog>,
@@ -764,6 +765,7 @@ impl SftpPanel {
             path: path.clone(),
             path_input: path,
             entries: Vec::new(),
+            selected: None,
             status: tr("正在连接…").to_string(),
             progress: String::new(),
             input_dialog: None,
@@ -971,30 +973,33 @@ impl XtShellApp {
             }
         };
 
-        let mcp_port = std::env::var("XTSHELL_MCP_PORT")
+        let mcp_start_port = std::env::var("XTSHELL_MCP_PORT")
             .ok()
             .and_then(|value| value.parse::<u16>().ok())
             .unwrap_or(9567);
+        let mcp_port = Arc::new(AtomicU16::new(mcp_start_port));
         let mcp_ready = Arc::new(AtomicBool::new(false));
         {
             let mcp_mgr = mgr.clone();
             let mcp_profiles = profiles.clone();
             let mcp_core = core.clone();
             let ready = mcp_ready.clone();
+            let bound_port = mcp_port.clone();
             rt.spawn(async move {
                 if let Err(err) = crate::mcp::serve_mcp(
                     mcp_mgr,
                     mcp_profiles,
                     mcp_core,
-                    mcp_port,
+                    mcp_start_port,
                     ready.clone(),
+                    bound_port,
                 )
                 .await
                 {
                     ready.store(false, Ordering::SeqCst);
-                    log::error!("MCP 服务启动失败 (端口 {mcp_port}): {err}");
+                    log::error!("MCP 服务启动失败 (端口 {mcp_start_port}): {err}");
                     xtshell_core::applog::error(&format!(
-                        "MCP 服务启动失败 (端口 {mcp_port}): {err}"
+                        "MCP 服务启动失败 (端口 {mcp_start_port}): {err}"
                     ));
                 }
             });

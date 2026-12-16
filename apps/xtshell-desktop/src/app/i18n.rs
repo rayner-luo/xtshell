@@ -103,6 +103,7 @@ fn table(zh: &str) -> Option<(&'static str, &'static str)> {
         "颜色" => Some(("顏色", "Colors")),
         "只对当前终端生效，不影响窗口颜色。" => Some(("只對當前終端生效，不影響窗口顏色。", "Applies to the current terminal only; window colors are unchanged.")),
         "默认设置" => Some(("默認設置", "Default Settings")),
+        "默认" => Some(("默認", "Default")),
         "字体" => Some(("字體", "Font")),
         "外观" => Some(("外觀", "Appearance")),
         "留空使用系统默认" => Some(("留空使用系統默認", "Leave empty to use system default")),

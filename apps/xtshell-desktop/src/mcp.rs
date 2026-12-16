@@ -8,7 +8,7 @@ use rmcp::{
     },
 };
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 
 use xtshell_core::applog;
 use xtshell_core::error::AppError;
@@ -218,6 +218,7 @@ pub async fn serve_mcp(
     runtime: Arc<CoreRuntime>,
     port: u16,
     ready: Arc<AtomicBool>,
+    bound_port: Arc<AtomicU16>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // 无状态模式：不要求 Mcp-Session-Id，每个 POST 独立处理（不先 initialize
     // 直接 tools/list 也能工作），对简易 agent 客户端最兼容；工具本身无会话
@@ -232,10 +233,29 @@ pub async fn serve_mcp(
             .with_json_response(true),
     );
     let router = axum::Router::new().nest_service("/mcp", service);
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    // If the configured/default port is already in use, try the next port
+    // (port + 1, port + 2, ...) until a bind succeeds.
+    let mut candidate = port;
+    let listener = loop {
+        match tokio::net::TcpListener::bind(("127.0.0.1", candidate)).await {
+            Ok(listener) => break listener,
+            Err(err)
+                if err.kind() == std::io::ErrorKind::AddrInUse && candidate < u16::MAX =>
+            {
+                log::warn!("MCP 端口 {candidate} 已被占用，尝试 {}", candidate + 1);
+                candidate += 1;
+            }
+            Err(err) => return Err(err.into()),
+        }
+    };
+    let actual_port = listener
+        .local_addr()
+        .map(|addr| addr.port())
+        .unwrap_or(candidate);
+    bound_port.store(actual_port, Ordering::SeqCst);
     ready.store(true, Ordering::SeqCst);
-    applog::info(&format!("MCP 服务已监听 http://127.0.0.1:{port}/mcp"));
-    log::info!("MCP 服务已监听 http://127.0.0.1:{port}/mcp");
+    applog::info(&format!("MCP 服务已监听 http://127.0.0.1:{actual_port}/mcp"));
+    log::info!("MCP 服务已监听 http://127.0.0.1:{actual_port}/mcp");
     axum::serve(listener, router).await?;
     Ok(())
 }

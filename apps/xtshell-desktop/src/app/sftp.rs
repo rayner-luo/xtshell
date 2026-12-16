@@ -254,6 +254,7 @@ impl XtShellApp {
             SftpAction::Close => None,
             SftpAction::Up => {
                 let path = parent_remote_path(&current_path);
+                panel.selected = None;
                 panel.path = path.clone();
                 panel.path_input = path.clone();
                 panel.status = tr("加载中…").to_string();
@@ -263,6 +264,7 @@ impl XtShellApp {
                 })
             }
             SftpAction::OpenDir(path) => {
+                panel.selected = None;
                 panel.path = path.clone();
                 panel.path_input = path.clone();
                 panel.status = tr("加载中…").to_string();
@@ -396,83 +398,128 @@ pub(super) fn show_sftp_panel_ui(
     }
     ui.separator();
     let list_height = ui.available_height();
+    let path = panel.path.clone();
+    let entries = panel.entries.clone();
+    let mut selected = panel.selected.clone();
     egui::ScrollArea::vertical()
         .id_salt("poc-sftp-list")
         .max_height(list_height)
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let path = panel.path.clone();
             if path != "/" {
-                let parent = ui.selectable_label(false, "📁 ..");
-                if parent.double_clicked() {
+                // Parent shortcut also behaves as a full-width clickable row.
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 20.0),
+                    egui::Sense::click(),
+                );
+                if response.hovered() {
+                    ui.painter().rect_filled(
+                        rect,
+                        egui::CornerRadius::same(3),
+                        ui.visuals().widgets.hovered.weak_bg_fill,
+                    );
+                }
+                let mut row_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect.shrink2(egui::vec2(6.0, 0.0)))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                row_ui.add(egui::Label::new("📁 .."));
+                if response.double_clicked() {
                     sftp_action = Some(SftpAction::Up);
                 }
             }
-            for entry in &panel.entries {
+            for entry in &entries {
                 let remote = remote_join(&path, &entry.name);
                 let icon = if entry.is_dir { "📁" } else { "📄" };
-                ui.horizontal(|ui| {
-                    let name_response =
-                        ui.selectable_label(false, format!("{icon} {}", entry.name));
-                    if name_response.double_clicked() && entry.is_dir {
-                        sftp_action = Some(SftpAction::OpenDir(remote.clone()));
-                    }
-                    name_response.context_menu(|ui| {
-                        menu_popup_style(ui);
-                        if !entry.is_dir && context_menu_row(ui, "📥", tr("下载"), false) {
-                            if let Some(local) = rfd::FileDialog::new()
-                                .set_file_name(&entry.name)
-                                .save_file()
-                            {
-                                sftp_action = Some(SftpAction::Download {
-                                    remote: remote.clone(),
-                                    local: local.to_string_lossy().into_owned(),
-                                });
-                            }
-                            ui.close();
-                        }
-                        if context_menu_row(ui, "✏", tr("重命名"), false) {
-                            sftp_input_request = Some(SftpInputDialog {
-                                title: tr("重命名").to_string(),
-                                message: tr("新名称：").to_string(),
-                                value: entry.name.clone(),
-                                kind: SftpInputKind::Rename {
-                                    remote: remote.clone(),
-                                },
-                                error: String::new(),
-                                focus_pending: true,
-                            });
-                            ui.close();
-                        }
-                        if context_menu_row(ui, "🗑", tr("删除"), true) {
-                            sftp_action = Some(SftpAction::Remove {
-                                remote: remote.clone(),
-                                is_dir: entry.is_dir,
-                            });
-                            ui.close();
-                        }
-                    });
-                    ui.with_layout(
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            let size = if entry.is_dir {
-                                String::new()
-                            } else {
-                                format_size(entry.size)
-                            };
-                            let size_response =
-                                ui.add(egui::Label::new(size).sense(egui::Sense::click()));
-                            size_response.context_menu(|ui| {
-                                sftp_dir_menu!(ui, sftp_action, sftp_input_request);
-                            });
-                        },
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), 20.0),
+                    egui::Sense::click(),
+                );
+                let is_selected = selected.as_deref() == Some(entry.name.as_str());
+                if is_selected {
+                    ui.painter().rect_filled(
+                        rect,
+                        egui::CornerRadius::same(3),
+                        ui.visuals().selection.bg_fill,
                     );
+                } else if response.hovered() {
+                    ui.painter().rect_filled(
+                        rect,
+                        egui::CornerRadius::same(3),
+                        ui.visuals().widgets.hovered.weak_bg_fill,
+                    );
+                }
+                let mut row_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(rect.shrink2(egui::vec2(6.0, 0.0)))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                row_ui.spacing_mut().item_spacing.x = 6.0;
+                row_ui.add(egui::Label::new(format!("{icon} {}", entry.name)));
+                row_ui.with_layout(
+                    egui::Layout::right_to_left(egui::Align::Center),
+                    |ui| {
+                        let size = if entry.is_dir {
+                            String::new()
+                        } else {
+                            format_size(entry.size)
+                        };
+                        ui.add(egui::Label::new(size));
+                    },
+                );
+                let clicked = response.clicked();
+                let secondary_clicked = response.secondary_clicked();
+                let double_clicked = response.double_clicked();
+                if clicked || secondary_clicked {
+                    selected = Some(entry.name.clone());
+                }
+                if double_clicked && entry.is_dir {
+                    sftp_action = Some(SftpAction::OpenDir(remote.clone()));
+                }
+                response.context_menu(|ui| {
+                    menu_popup_style(ui);
+                    if !entry.is_dir && context_menu_row(ui, "📥", tr("下载"), false) {
+                        if let Some(local) = rfd::FileDialog::new()
+                            .set_file_name(&entry.name)
+                            .save_file()
+                        {
+                            sftp_action = Some(SftpAction::Download {
+                                remote: remote.clone(),
+                                local: local.to_string_lossy().into_owned(),
+                            });
+                        }
+                        ui.close();
+                    }
+                    if context_menu_row(ui, "✏", tr("重命名"), false) {
+                        sftp_input_request = Some(SftpInputDialog {
+                            title: tr("重命名").to_string(),
+                            message: tr("新名称：").to_string(),
+                            value: entry.name.clone(),
+                            kind: SftpInputKind::Rename {
+                                remote: remote.clone(),
+                            },
+                            error: String::new(),
+                            focus_pending: true,
+                        });
+                        ui.close();
+                    }
+                    if context_menu_row(ui, "🗑", tr("删除"), true) {
+                        sftp_action = Some(SftpAction::Remove {
+                            remote: remote.clone(),
+                            is_dir: entry.is_dir,
+                        });
+                        ui.close();
+                    }
+                    let _ = ui.separator();
+                    sftp_dir_menu!(ui, sftp_action, sftp_input_request);
                 });
             }
-            if panel.entries.is_empty() {
+            if entries.is_empty() {
                 ui.label(tr("空目录"));
             }
         });
+    panel.selected = selected;
     (sftp_action, sftp_input_request)
 }
 

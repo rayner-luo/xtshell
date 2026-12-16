@@ -347,7 +347,7 @@ impl XtShellApp {
         if self.mcp_dialog {
             let mut open = true;
             let mut should_close = false;
-            let mcp_url = format!("http://127.0.0.1:{}/mcp", self.mcp_port);
+            let mcp_url = format!("http://127.0.0.1:{}/mcp", self.mcp_port.load(Ordering::SeqCst));
             let mcp_config = format!(
                 r#"{{"xtshell":{{"type":"http","url":"{mcp_url}"}}}}"#
             );
