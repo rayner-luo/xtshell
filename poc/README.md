@@ -42,11 +42,18 @@ Verified in this POC:
 - Microsoft Pinyin on Windows: inline preedit overlay + candidate window observed; Enter committed
   composition text to the SSH session (mock server received `ABC` + CR).
 - Profile launch via core `launch_from_profile` (visual check: a saved local profile opens a second tab).
+- SFTP side panel in the POC: remote path, refresh/up, directory/file list, mkdir, upload (local path + overwrite flag)
+  and download controls, wired to core SFTP; progress and result events update the panel. Visual check:
+  the panel opens and reports an error for a non-SSH session. End-to-end SFTP operations against a real SFTP
+  server are not yet tested.
+- ZMODEM dialogs: ask-dir, ask-files, unknown-direction and conflict prompts are wired to core ZMODEM.
+  A mock SSH server injects a ZRQINIT needle: the POC shows the unknown-direction prompt, and choosing
+  receive opens the directory prompt. Real lrzsz receive/send/conflict transfers are not yet tested.
 
 Not yet done / remaining:
 
-- SFTP and ZMODEM UI in the egui POC. Core support exists and events are delivered to `EventSink`,
-  but the POC currently only logs them (no file browser/transfer dialogs yet).
+- SFTP end-to-end test against a real SFTP server (browse/mkdir/upload/download/progress); delete/rename UI is not wired yet.
+- ZMODEM end-to-end lrzsz transfer/conflict test, and cleanup of cancelled transfers.
 - Profile CRUD/editor and credential re-entry flow (POC lists and launches existing profiles only).
 - Manual host-key prompt accept/reject button test (auto-accept path verified).
 - Linux fcitx/ibus IME verification; Windows clipboard copy/paste automation; release throughput benchmarks;

@@ -8,6 +8,7 @@ use xtshell_core::profile::{ProfileStore, ProfilesTree, SharedProfiles};
 use xtshell_core::protocol::ssh::HostKeyPrompt;
 use xtshell_core::runtime::CoreRuntime;
 use xtshell_core::session::manager::{SessionConfig, SessionManager, SharedManager};
+use xtshell_core::sftp::SftpEntryDto;
 use xtshell_terminal::{PtyEvent, TerminalBackend, TerminalFont, TerminalTheme, TerminalView};
 
 pub struct PocApp {
@@ -16,7 +17,9 @@ pub struct PocApp {
     mgr: SharedManager,
     profiles: SharedProfiles,
     req_tx: UnboundedSender<UiRequest>,
+    event_tx: UnboundedSender<CoreEvent>,
     event_rx: UnboundedReceiver<CoreEvent>,
+    ctx: egui::Context,
     tabs: Vec<Tab>,
     active: usize,
     next_ui_id: u64,
@@ -25,6 +28,9 @@ pub struct PocApp {
     ssh_dialog: Option<SshForm>,
     profile_dialog: Option<ProfileDialog>,
     hostkey_prompts: Vec<HostKeyPrompt>,
+    sftp: Option<SftpPanel>,
+    zmodem_prompts: Vec<ZmodemPrompt>,
+    zmodem_status: String,
 }
 
 enum UiRequest {
@@ -38,6 +44,37 @@ enum CoreEvent {
     SessionError { session_id: String, message: String },
     AuthFailed { session_id: String, message: String },
     HostKeyPrompt(HostKeyPrompt),
+    SftpEntries {
+        session_id: String,
+        path: String,
+        entries: Vec<SftpEntryDto>,
+        error: Option<String>,
+    },
+    SftpNotice { session_id: String, message: String },
+    SftpProgress {
+        session_id: String,
+        kind: String,
+        name: String,
+        done: u64,
+        total: u64,
+    },
+    ZmodemAskDir { session_id: String },
+    ZmodemAskFiles { session_id: String },
+    ZmodemRequest { session_id: String },
+    ZmodemProgress {
+        kind: String,
+        name: String,
+        done: u64,
+        total: u64,
+    },
+    ZmodemConflict {
+        session_id: String,
+        temp: String,
+        name: String,
+        dest: String,
+        size: u64,
+    },
+    ZmodemNotice { message: String },
 }
 
 struct EguiEventSink {
@@ -99,14 +136,23 @@ impl EventSink for EguiEventSink {
 
     fn zmodem_ask_dir(&self, session_id: &str) {
         log::info!("zmodem ask dir ({session_id})");
+        self.push(CoreEvent::ZmodemAskDir {
+            session_id: session_id.to_string(),
+        });
     }
 
     fn zmodem_ask_files(&self, session_id: &str) {
         log::info!("zmodem ask files ({session_id})");
+        self.push(CoreEvent::ZmodemAskFiles {
+            session_id: session_id.to_string(),
+        });
     }
 
     fn zmodem_request(&self, session_id: &str) {
         log::info!("zmodem request ({session_id})");
+        self.push(CoreEvent::ZmodemRequest {
+            session_id: session_id.to_string(),
+        });
     }
 
     fn zmodem_progress(&self, session_id: &str, progress: &xtshell_core::zmodem::ZmodemProgress) {
@@ -114,10 +160,23 @@ impl EventSink for EguiEventSink {
             "zmodem progress {session_id}: {} {} {}/{}",
             progress.kind, progress.name, progress.done, progress.total
         );
+        self.push(CoreEvent::ZmodemProgress {
+            kind: progress.kind.clone(),
+            name: progress.name.clone(),
+            done: progress.done,
+            total: progress.total,
+        });
     }
 
     fn zmodem_conflict(&self, session_id: &str, conflict: &xtshell_core::zmodem::ZmodemConflict) {
         log::info!("zmodem conflict {session_id}: {} -> {}", conflict.name, conflict.dest);
+        self.push(CoreEvent::ZmodemConflict {
+            session_id: session_id.to_string(),
+            temp: conflict.temp.clone(),
+            name: conflict.name.clone(),
+            dest: conflict.dest.clone(),
+            size: conflict.size,
+        });
     }
 
     fn sftp_progress(&self, session_id: &str, progress: &xtshell_core::sftp::SftpProgress) {
@@ -125,6 +184,13 @@ impl EventSink for EguiEventSink {
             "sftp progress {session_id}: {} {} {}/{}",
             progress.kind, progress.name, progress.done, progress.total
         );
+        self.push(CoreEvent::SftpProgress {
+            session_id: session_id.to_string(),
+            kind: progress.kind.clone(),
+            name: progress.name.clone(),
+            done: progress.done,
+            total: progress.total,
+        });
     }
 }
 
@@ -150,6 +216,88 @@ impl Default for SshForm {
 
 struct ProfileDialog {
     tree: ProfilesTree,
+}
+
+struct SftpPanel {
+    session_id: String,
+    path: String,
+    entries: Vec<SftpEntryDto>,
+    status: String,
+    progress: String,
+    new_dir: String,
+    upload_local: String,
+    overwrite: bool,
+    download_remote: String,
+    download_local: String,
+}
+
+impl SftpPanel {
+    fn new(session_id: String, path: String) -> Self {
+        Self {
+            session_id,
+            path,
+            entries: Vec::new(),
+            status: "正在连接…".to_string(),
+            progress: String::new(),
+            new_dir: String::new(),
+            upload_local: String::new(),
+            overwrite: false,
+            download_remote: String::new(),
+            download_local: String::new(),
+        }
+    }
+}
+
+enum SftpJob {
+    Connect { session_id: String, path: String },
+    List { session_id: String, path: String },
+    Mkdir { session_id: String, dir: String, refresh_path: String },
+    Upload { session_id: String, remote_dir: String, local: String, overwrite: bool },
+    Download { session_id: String, remote: String, local: String },
+    Disconnect { session_id: String },
+}
+
+enum SftpAction {
+    Refresh,
+    Up,
+    OpenDir(String),
+    Close,
+    Mkdir(String),
+    Upload { local: String, overwrite: bool },
+    Download,
+}
+
+enum ZmodemPrompt {
+    AskDir { session_id: String, dir: String },
+    AskFiles { session_id: String, paths: String },
+    Request { session_id: String },
+    Conflict {
+        session_id: String,
+        temp: String,
+        name: String,
+        dest: String,
+        size: u64,
+    },
+}
+
+impl ZmodemPrompt {
+    fn session_id(&self) -> &str {
+        match self {
+            ZmodemPrompt::AskDir { session_id, .. }
+            | ZmodemPrompt::AskFiles { session_id, .. }
+            | ZmodemPrompt::Request { session_id }
+            | ZmodemPrompt::Conflict { session_id, .. } => session_id,
+        }
+    }
+}
+
+enum ZmodemUiAction {
+    AcceptDir,
+    AcceptFiles,
+    ChooseDir,
+    ChooseFiles,
+    Cancel,
+    Conflict(&'static str),
 }
 
 struct Tab {
@@ -217,7 +365,7 @@ impl PocApp {
         let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
         let sink: Arc<dyn EventSink> = Arc::new(EguiEventSink {
             ctx: cc.egui_ctx.clone(),
-            tx: event_tx,
+            tx: event_tx.clone(),
         });
         let core = Arc::new(CoreRuntime::new(sink, data_dir.clone()));
         let mgr: SharedManager = Arc::new(tokio::sync::Mutex::new(SessionManager::new(64 * 1024)));
@@ -267,7 +415,9 @@ impl PocApp {
             mgr,
             profiles,
             req_tx,
+            event_tx,
             event_rx,
+            ctx: cc.egui_ctx.clone(),
             tabs: Vec::new(),
             active: 0,
             next_ui_id: 0,
@@ -276,6 +426,9 @@ impl PocApp {
             ssh_dialog: None,
             profile_dialog: None,
             hostkey_prompts: Vec::new(),
+            sftp: None,
+            zmodem_prompts: Vec::new(),
+            zmodem_status: String::new(),
         };
         app.add_local_tab(&cc.egui_ctx);
         // POC automation hook: pre-launch a saved profile when set.
@@ -406,6 +559,349 @@ impl PocApp {
         self.profile_dialog = Some(ProfileDialog { tree });
     }
 
+    fn open_sftp(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            self.status = "没有活动会话".to_string();
+            return;
+        };
+        let session_id = tab.session_id.clone();
+        let path = "/".to_string();
+        self.sftp = Some(SftpPanel::new(session_id.clone(), path.clone()));
+        self.spawn_sftp_job(SftpJob::Connect { session_id, path });
+    }
+
+    fn spawn_sftp_job(&self, job: SftpJob) {
+        let sftp = self.core.sftp.clone();
+        let events = self.core.events.clone();
+        let tx = self.event_tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            match job {
+                SftpJob::Connect { session_id, path } => {
+                    let result =
+                        xtshell_core::sftp::connect(&sftp, &session_id, Some(path.clone())).await;
+                    let event = match result {
+                        Ok((path, entries)) => CoreEvent::SftpEntries {
+                            session_id,
+                            path,
+                            entries,
+                            error: None,
+                        },
+                        Err(err) => CoreEvent::SftpEntries {
+                            session_id,
+                            path,
+                            entries: Vec::new(),
+                            error: Some(err.to_string()),
+                        },
+                    };
+                    let _ = tx.send(event);
+                }
+                SftpJob::List { session_id, path } => {
+                    let result = xtshell_core::sftp::list(&sftp, &session_id, &path).await;
+                    let event = match result {
+                        Ok(entries) => CoreEvent::SftpEntries {
+                            session_id,
+                            path,
+                            entries,
+                            error: None,
+                        },
+                        Err(err) => CoreEvent::SftpEntries {
+                            session_id,
+                            path,
+                            entries: Vec::new(),
+                            error: Some(err.to_string()),
+                        },
+                    };
+                    let _ = tx.send(event);
+                }
+                SftpJob::Mkdir { session_id, dir, refresh_path } => {
+                    match xtshell_core::sftp::mkdir(&sftp, &session_id, &dir).await {
+                        Ok(()) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id: session_id.clone(),
+                                message: format!("已创建目录 {dir}"),
+                            });
+                            if !refresh_path.is_empty() {
+                                match xtshell_core::sftp::list(&sftp, &session_id, &refresh_path).await {
+                                    Ok(entries) => {
+                                        let _ = tx.send(CoreEvent::SftpEntries {
+                                            session_id,
+                                            path: refresh_path,
+                                            entries,
+                                            error: None,
+                                        });
+                                    }
+                                    Err(err) => {
+                                        let _ = tx.send(CoreEvent::SftpNotice {
+                                            session_id,
+                                            message: format!("刷新失败: {err}"),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("新建目录失败: {err}"),
+                            });
+                        }
+                    }
+                }
+                SftpJob::Upload { session_id, remote_dir, local, overwrite } => {
+                    let policy = if overwrite { "overwrite" } else { "skip" };
+                    let result = xtshell_core::sftp::upload(
+                        &*events,
+                        &sftp,
+                        &session_id,
+                        &remote_dir,
+                        &[local.clone()],
+                        policy,
+                    )
+                    .await;
+                    match result {
+                        Ok((done, skipped)) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id: session_id.clone(),
+                                message: format!("上传完成: done={done} skipped={skipped}"),
+                            });
+                            match xtshell_core::sftp::list(&sftp, &session_id, &remote_dir).await {
+                                Ok(entries) => {
+                                    let _ = tx.send(CoreEvent::SftpEntries {
+                                        session_id,
+                                        path: remote_dir,
+                                        entries,
+                                        error: None,
+                                    });
+                                }
+                                Err(err) => {
+                                    let _ = tx.send(CoreEvent::SftpNotice {
+                                        session_id,
+                                        message: format!("刷新失败: {err}"),
+                                    });
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("上传失败: {err}"),
+                            });
+                        }
+                    }
+                }
+                SftpJob::Download { session_id, remote, local } => {
+                    match xtshell_core::sftp::download(
+                        &*events,
+                        &sftp,
+                        &session_id,
+                        &remote,
+                        &local,
+                    )
+                    .await
+                    {
+                        Ok(n) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("下载完成: {n} 字节 -> {local}"),
+                            });
+                        }
+                        Err(err) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("下载失败: {err}"),
+                            });
+                        }
+                    }
+                }
+                SftpJob::Disconnect { session_id } => {
+                    xtshell_core::sftp::disconnect(&sftp, &session_id).await;
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn handle_sftp_action(&mut self, action: SftpAction) {
+        if let SftpAction::Close = &action {
+            if let Some(panel) = self.sftp.take() {
+                self.spawn_sftp_job(SftpJob::Disconnect {
+                    session_id: panel.session_id,
+                });
+            }
+            return;
+        }
+        let Some(panel) = self.sftp.as_mut() else {
+            return;
+        };
+        let session_id = panel.session_id.clone();
+        let current_path = panel.path.trim().to_string();
+        let current_path = if current_path.is_empty() {
+            "/".to_string()
+        } else {
+            current_path
+        };
+        let job = match action {
+            SftpAction::Close => None,
+            SftpAction::Refresh => {
+                panel.path = current_path.clone();
+                panel.status = "加载中…".to_string();
+                Some(SftpJob::List {
+                    session_id,
+                    path: current_path,
+                })
+            }
+            SftpAction::Up => {
+                let path = parent_remote_path(&current_path);
+                panel.path = path.clone();
+                panel.status = "加载中…".to_string();
+                Some(SftpJob::List {
+                    session_id,
+                    path,
+                })
+            }
+            SftpAction::OpenDir(path) => {
+                panel.path = path.clone();
+                panel.status = "加载中…".to_string();
+                Some(SftpJob::List {
+                    session_id,
+                    path,
+                })
+            }
+            SftpAction::Mkdir(name) => {
+                let name = name.trim().to_string();
+                if name.is_empty() {
+                    panel.status = "目录名不能为空".to_string();
+                    None
+                } else {
+                    let dir = remote_join(&current_path, &name);
+                    panel.status = format!("创建目录 {dir}…");
+                    Some(SftpJob::Mkdir {
+                        session_id,
+                        dir,
+                        refresh_path: current_path,
+                    })
+                }
+            }
+            SftpAction::Upload { local, overwrite } => {
+                let local = local.trim().to_string();
+                if local.is_empty() {
+                    panel.status = "本地路径不能为空".to_string();
+                    None
+                } else {
+                    panel.status = format!("上传 {local}…");
+                    Some(SftpJob::Upload {
+                        session_id,
+                        remote_dir: current_path,
+                        local,
+                        overwrite,
+                    })
+                }
+            }
+            SftpAction::Download => {
+                let remote = panel.download_remote.trim().to_string();
+                let local = panel.download_local.trim().to_string();
+                if remote.is_empty() || local.is_empty() {
+                    panel.status = "远端/本地路径不能为空".to_string();
+                    None
+                } else {
+                    panel.status = format!("下载 {remote}…");
+                    Some(SftpJob::Download {
+                        session_id,
+                        remote,
+                        local,
+                    })
+                }
+            }
+        };
+        if let Some(job) = job {
+            self.spawn_sftp_job(job);
+        }
+    }
+
+    fn start_zmodem_receive(&mut self, session_id: &str, dir: &str) {
+        let dir_path = if dir.trim().is_empty() {
+            self.core.data_dir.join("downloads")
+        } else {
+            PathBuf::from(dir.trim())
+        };
+        if let Err(err) = std::fs::create_dir_all(&dir_path) {
+            self.status = format!("创建接收目录失败: {err}");
+            return;
+        }
+        let sid = session_id.to_string();
+        match xtshell_core::zmodem::start_receiver(
+            self.core.events.clone(),
+            self.core.data_dir.clone(),
+            self.mgr.clone(),
+            &self.core.zmodem,
+            &sid,
+            Some(dir_path.to_string_lossy().into_owned()),
+        ) {
+            Ok(()) => {
+                self.zmodem_status = format!("ZMODEM 接收已开始 -> {}", dir_path.display());
+                self.status.clear();
+            }
+            Err(err) => self.status = format!("ZMODEM 接收失败: {err}"),
+        }
+    }
+
+    fn start_zmodem_sender(&mut self, session_id: &str, paths_text: &str) {
+        let paths: Vec<String> = paths_text
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(String::from)
+            .collect();
+        if paths.is_empty() {
+            self.status = "ZMODEM 发送路径为空".to_string();
+            return;
+        }
+        let sid = session_id.to_string();
+        match xtshell_core::zmodem::start_sender(
+            self.core.events.clone(),
+            self.mgr.clone(),
+            &self.core.zmodem,
+            &sid,
+            paths,
+        ) {
+            Ok(()) => {
+                self.zmodem_status = "ZMODEM 发送已开始".to_string();
+                self.status.clear();
+            }
+            Err(err) => self.status = format!("ZMODEM 发送失败: {err}"),
+        }
+    }
+
+    fn cancel_zmodem(&mut self, session_id: String) {
+        let events = self.core.events.clone();
+        let mgr = self.mgr.clone();
+        let zmodem = self.core.zmodem.clone();
+        let tx = self.event_tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            xtshell_core::zmodem::cancel_transfer(&*events, mgr, &zmodem, &session_id).await;
+            let _ = tx.send(CoreEvent::ZmodemNotice {
+                message: "ZMODEM 已取消".to_string(),
+            });
+            ctx.request_repaint();
+        });
+    }
+
+    fn resolve_zmodem_conflict(&mut self, temp: String, dest: String, choice: &'static str) {
+        let tx = self.event_tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            let result = xtshell_core::zmodem::resolve_conflict(&temp, &dest, choice).await;
+            let message = match result {
+                Ok(()) => format!("ZMODEM 冲突已处理: {choice}"),
+                Err(err) => format!("ZMODEM 冲突处理失败: {err}"),
+            };
+            let _ = tx.send(CoreEvent::ZmodemNotice { message });
+            ctx.request_repaint();
+        });
+    }
+
     fn close_active_tab(&mut self) {
         if self.tabs.is_empty() {
             return;
@@ -483,6 +979,68 @@ impl PocApp {
                         self.hostkey_prompts.push(prompt);
                     }
                 }
+                CoreEvent::SftpEntries { session_id, path, entries, error } => {
+                    if let Some(panel) = self.sftp.as_mut() {
+                        if panel.session_id == session_id {
+                            panel.path = path;
+                            if let Some(error) = error {
+                                panel.entries.clear();
+                                panel.status = format!("SFTP 错误: {error}");
+                            } else {
+                                panel.entries = entries;
+                                panel.status = "就绪".to_string();
+                            }
+                        }
+                    }
+                }
+                CoreEvent::SftpNotice { session_id, message } => {
+                    if let Some(panel) = self.sftp.as_mut() {
+                        if panel.session_id == session_id {
+                            panel.status = message;
+                        }
+                    }
+                }
+                CoreEvent::SftpProgress { session_id, kind, name, done, total } => {
+                    if let Some(panel) = self.sftp.as_mut() {
+                        if panel.session_id == session_id {
+                            panel.progress = format!("{kind}: {name} {done}/{total}");
+                        }
+                    }
+                }
+                CoreEvent::ZmodemAskDir { session_id } => {
+                    let dir = self
+                        .core
+                        .data_dir
+                        .join("downloads")
+                        .to_string_lossy()
+                        .into_owned();
+                    self.zmodem_prompts.push(ZmodemPrompt::AskDir { session_id, dir });
+                }
+                CoreEvent::ZmodemAskFiles { session_id } => {
+                    self.zmodem_prompts.push(ZmodemPrompt::AskFiles {
+                        session_id,
+                        paths: String::new(),
+                    });
+                }
+                CoreEvent::ZmodemRequest { session_id } => {
+                    self.zmodem_prompts.push(ZmodemPrompt::Request { session_id });
+                }
+                CoreEvent::ZmodemProgress { kind, name, done, total } => {
+                    self.zmodem_status = format!("ZMODEM {kind}: {name} {done}/{total}");
+                }
+                CoreEvent::ZmodemConflict { session_id, temp, name, dest, size } => {
+                    self.zmodem_status = format!("ZMODEM 冲突: {name}");
+                    self.zmodem_prompts.push(ZmodemPrompt::Conflict {
+                        session_id,
+                        temp,
+                        name,
+                        dest,
+                        size,
+                    });
+                }
+                CoreEvent::ZmodemNotice { message } => {
+                    self.zmodem_status = message;
+                }
             }
         }
     }
@@ -505,6 +1063,7 @@ impl eframe::App for PocApp {
         let mut close_active = false;
         let mut open_ssh = false;
         let mut open_profiles = false;
+        let mut open_sftp = false;
         let mut select_tab: Option<usize> = None;
 
         egui::Panel::top("poc-tabs").show(ui, |ui| {
@@ -523,6 +1082,9 @@ impl eframe::App for PocApp {
                 if ui.button("档案…").clicked() {
                     open_profiles = true;
                 }
+                if ui.button("SFTP…").clicked() {
+                    open_sftp = true;
+                }
                 if ui.button("关闭当前").clicked() {
                     close_active = true;
                 }
@@ -531,6 +1093,9 @@ impl eframe::App for PocApp {
                 ui.label("xtshell egui POC: core sessions / local PTY / SSH → external feed terminal");
                 if !self.status.is_empty() {
                     ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &self.status);
+                }
+                if !self.zmodem_status.is_empty() {
+                    ui.colored_label(egui::Color32::from_rgb(120, 200, 255), &self.zmodem_status);
                 }
                 if let Some(tab) = self.tabs.get(self.active) {
                     if let Some(status) = &tab.status {
@@ -552,8 +1117,100 @@ impl eframe::App for PocApp {
         if open_profiles {
             self.open_profile_dialog();
         }
+        if open_sftp {
+            self.open_sftp();
+        }
         if close_active {
             self.close_active_tab();
+        }
+
+        let mut sftp_action: Option<SftpAction> = None;
+        if let Some(panel) = self.sftp.as_mut() {
+            egui::Panel::right("poc-sftp")
+                .resizable(true)
+                .default_size(360.0)
+                .show(ui, |ui| {
+                    ui.heading("SFTP");
+                    ui.horizontal(|ui| {
+                        ui.label("远端路径");
+                        ui.text_edit_singleline(&mut panel.path);
+                        if ui.button("刷新").clicked() {
+                            sftp_action = Some(SftpAction::Refresh);
+                        }
+                        if ui.button("上级").clicked() {
+                            sftp_action = Some(SftpAction::Up);
+                        }
+                    });
+                    if !panel.status.is_empty() {
+                        ui.colored_label(egui::Color32::from_rgb(255, 170, 80), &panel.status);
+                    }
+                    if !panel.progress.is_empty() {
+                        ui.label(&panel.progress);
+                    }
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt("poc-sftp-list")
+                        .max_height(260.0)
+                        .show(ui, |ui| {
+                            let path = panel.path.clone();
+                            for entry in &panel.entries {
+                                let label = if entry.is_dir {
+                                    format!("[目录] {}", entry.name)
+                                } else {
+                                    format!("{} ({} 字节)", entry.name, entry.size)
+                                };
+                                if ui.selectable_label(false, label).clicked() {
+                                    if entry.is_dir {
+                                        sftp_action = Some(SftpAction::OpenDir(remote_join(
+                                            &path, &entry.name,
+                                        )));
+                                    } else {
+                                        panel.download_remote = remote_join(&path, &entry.name);
+                                    }
+                                }
+                            }
+                            if panel.entries.is_empty() {
+                                ui.label("（空）");
+                            }
+                        });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("新建目录");
+                        ui.text_edit_singleline(&mut panel.new_dir);
+                        if ui.button("创建").clicked() {
+                            sftp_action = Some(SftpAction::Mkdir(panel.new_dir.clone()));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("上传本地");
+                        ui.text_edit_singleline(&mut panel.upload_local);
+                        ui.checkbox(&mut panel.overwrite, "覆盖");
+                        if ui.button("上传").clicked() {
+                            sftp_action = Some(SftpAction::Upload {
+                                local: panel.upload_local.clone(),
+                                overwrite: panel.overwrite,
+                            });
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("下载远端");
+                        ui.text_edit_singleline(&mut panel.download_remote);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("保存到");
+                        ui.text_edit_singleline(&mut panel.download_local);
+                        if ui.button("下载").clicked() {
+                            sftp_action = Some(SftpAction::Download);
+                        }
+                    });
+                    ui.separator();
+                    if ui.button("关闭 SFTP").clicked() {
+                        sftp_action = Some(SftpAction::Close);
+                    }
+                });
+        }
+        if let Some(action) = sftp_action {
+            self.handle_sftp_action(action);
         }
 
         egui::CentralPanel::default().show(ui, |ui| {
@@ -674,6 +1331,139 @@ impl eframe::App for PocApp {
                 self.profile_dialog = Some(dialog);
             }
         }
+
+        if !self.zmodem_prompts.is_empty() {
+            let mut prompt = self.zmodem_prompts.remove(0);
+            let mut open = true;
+            let mut action: Option<ZmodemUiAction> = None;
+            egui::Window::new("ZMODEM")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| match &mut prompt {
+                    ZmodemPrompt::AskDir { dir, .. } => {
+                        ui.label("远端正在发送文件（sz）。选择保存目录：");
+                        ui.text_edit_singleline(dir);
+                        ui.horizontal(|ui| {
+                            if ui.button("开始接收").clicked() {
+                                action = Some(ZmodemUiAction::AcceptDir);
+                            }
+                            if ui.button("取消").clicked() {
+                                action = Some(ZmodemUiAction::Cancel);
+                            }
+                        });
+                    }
+                    ZmodemPrompt::AskFiles { paths, .. } => {
+                        ui.label("远端正在接收文件（rz）。输入本地文件路径（每行一个）：");
+                        ui.add(
+                            egui::TextEdit::multiline(paths)
+                                .desired_rows(4)
+                                .desired_width(420.0),
+                        );
+                        ui.horizontal(|ui| {
+                            if ui.button("开始发送").clicked() {
+                                action = Some(ZmodemUiAction::AcceptFiles);
+                            }
+                            if ui.button("取消").clicked() {
+                                action = Some(ZmodemUiAction::Cancel);
+                            }
+                        });
+                    }
+                    ZmodemPrompt::Request { .. } => {
+                        ui.label("检测到 ZMODEM 会话，方向未知。");
+                        ui.horizontal(|ui| {
+                            if ui.button("接收（选择目录）").clicked() {
+                                action = Some(ZmodemUiAction::ChooseDir);
+                            }
+                            if ui.button("发送（选择文件）").clicked() {
+                                action = Some(ZmodemUiAction::ChooseFiles);
+                            }
+                            if ui.button("取消").clicked() {
+                                action = Some(ZmodemUiAction::Cancel);
+                            }
+                        });
+                    }
+                    ZmodemPrompt::Conflict { name, dest, size, .. } => {
+                        ui.label(format!("接收文件冲突: {name}（{size} 字节）"));
+                        ui.label(format!("目标: {dest}"));
+                        ui.horizontal(|ui| {
+                            if ui.button("覆盖").clicked() {
+                                action = Some(ZmodemUiAction::Conflict("overwrite"));
+                            }
+                            if ui.button("重命名").clicked() {
+                                action = Some(ZmodemUiAction::Conflict("rename"));
+                            }
+                            if ui.button("跳过").clicked() {
+                                action = Some(ZmodemUiAction::Conflict("skip"));
+                            }
+                        });
+                    }
+                });
+            let session_id = prompt.session_id().to_string();
+            match action {
+                Some(ZmodemUiAction::AcceptDir) => {
+                    if let ZmodemPrompt::AskDir { session_id, dir } = &prompt {
+                        self.start_zmodem_receive(session_id, dir);
+                    }
+                }
+                Some(ZmodemUiAction::AcceptFiles) => {
+                    if let ZmodemPrompt::AskFiles { session_id, paths } = &prompt {
+                        self.start_zmodem_sender(session_id, paths);
+                    }
+                }
+                Some(ZmodemUiAction::ChooseDir) => {
+                    let dir = self
+                        .core
+                        .data_dir
+                        .join("downloads")
+                        .to_string_lossy()
+                        .into_owned();
+                    self.zmodem_prompts
+                        .insert(0, ZmodemPrompt::AskDir { session_id, dir });
+                }
+                Some(ZmodemUiAction::ChooseFiles) => {
+                    self.zmodem_prompts.insert(
+                        0,
+                        ZmodemPrompt::AskFiles {
+                            session_id,
+                            paths: String::new(),
+                        },
+                    );
+                }
+                Some(ZmodemUiAction::Cancel) => self.cancel_zmodem(session_id),
+                Some(ZmodemUiAction::Conflict(choice)) => {
+                    if let ZmodemPrompt::Conflict { temp, dest, .. } = prompt {
+                        self.resolve_zmodem_conflict(temp, dest, choice);
+                    }
+                }
+                None => {
+                    if open {
+                        self.zmodem_prompts.insert(0, prompt);
+                    } else {
+                        self.cancel_zmodem(session_id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn remote_join(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+fn parent_remote_path(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return "/".to_string();
+    }
+    match trimmed.rfind('/') {
+        Some(0) | None => "/".to_string(),
+        Some(index) => trimmed[..index].to_string(),
     }
 }
 
