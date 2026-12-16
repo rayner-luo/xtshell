@@ -11,6 +11,7 @@ use xtshell_core::profile::{
     PortForward, ProfileFolder, ProfileSessionView, ProfileStore, ProfilesTree,
     SaveProfileRequest, SharedProfiles, Socks5Config, TerminalAppearance,
 };
+use xtshell_core::netstatus::{NetworkState, SessionNetworkStatus};
 use xtshell_core::protocol::ssh::HostKeyPrompt;
 use xtshell_core::runtime::CoreRuntime;
 use xtshell_core::session::manager::{SessionConfig, SessionManager, SharedManager};
@@ -169,6 +170,7 @@ enum AppAction {
     About,
     AppLog,
     ToggleSessionLog,
+    NetworkStatus,
 }
 
 pub struct XtShellApp {
@@ -202,6 +204,7 @@ pub struct XtShellApp {
     mcp_ready: Arc<AtomicBool>,
     mcp_port: u16,
     log_dialog: bool,
+    network_dialog: bool,
     profile_form: Option<ProfileForm>,
     auth_retry: Option<AuthRetry>,
     hostkey_prompts: Vec<HostKeyPrompt>,
@@ -256,6 +259,10 @@ enum CoreEvent {
         size: u64,
     },
     ZmodemNotice { message: String },
+    NetworkStatus {
+        session_id: String,
+        status: SessionNetworkStatus,
+    },
 }
 
 struct EguiEventSink {
@@ -840,6 +847,7 @@ struct Tab {
     /// Initial resize can race with connection setup; retry once the stream produces output.
     resize_retry: bool,
     status: Option<String>,
+    network_status: Option<SessionNetworkStatus>,
 }
 
 impl Tab {
@@ -1044,6 +1052,7 @@ impl XtShellApp {
             mcp_ready,
             mcp_port,
             log_dialog: false,
+            network_dialog: false,
             profile_form: None,
             auth_retry: None,
             hostkey_prompts: Vec::new(),
@@ -1094,6 +1103,7 @@ impl XtShellApp {
                 "about" => app.about_dialog = true,
                 "mcp" => app.mcp_dialog = true,
                 "log" => app.log_dialog = true,
+                "network" => app.network_dialog = true,
                 "new" => {
                     let form = app.new_connect_form(None);
                     app.profile_form = Some(form);
@@ -1177,6 +1187,7 @@ impl eframe::App for XtShellApp {
         self.show_sidebar(ui, &ctx);
         self.show_terminal_area(ui, &req_tx);
         self.show_settings_dialogs(&ctx);
+        self.show_network_dialog(&ctx);
         self.show_hostkey_prompt(&ctx);
         self.show_profile_form(&ctx);
         self.show_auth_retry(&ctx);

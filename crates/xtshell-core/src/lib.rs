@@ -7,6 +7,7 @@ pub mod applog;
 pub mod connector;
 pub mod error;
 pub mod events;
+pub mod netstatus;
 pub mod profile;
 pub mod protocol;
 pub mod runtime;

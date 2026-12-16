@@ -28,7 +28,7 @@ cargo run --bin xtshell2
 - `XTSHELL_SSH_HOST/PORT/USER/PASSWORD` 启动时预连接一个 SSH 标签。
 - `XTSHELL_AUTO_ACCEPT_HOSTKEY=1` 自动接受主机密钥；否则显示确认弹窗。
 - `XTSHELL_PROFILE_ID=<id>` 启动时直接连接 `sessions.yaml` 中保存的档案。
-- `XTSHELL_OPEN_DIALOG=font|encoding|appearance|defaults|about|mcp|log|new` 启动时打开对应对话框。
+- `XTSHELL_OPEN_DIALOG=font|encoding|appearance|defaults|about|mcp|log|network|new` 启动时打开对应对话框。
 - `XTSHELL_PROFILE_FORM=1` / `XTSHELL_NEW_SESSION_FORM=1` 启动时打开档案表单。
 - `XTSHELL_MCP_PORT=<port>` 覆盖 MCP 监听端口（默认 9567）。
 
@@ -89,6 +89,12 @@ cargo run --bin xtshell2
   `take_closed` with a short race retry, preserving title/protocol/profile/appearance; 复制/粘贴 use the
   terminal selection and system clipboard (arboard); session 日志 starts/stops core logs via a native save
   dialog.
+- 会话级转发 / SOCKS5 状态展示：核心新增 `netstatus::NetworkStatusRegistry` 并在 `CoreRuntime` 中维护，
+  SSH 连接前登记 Starting，监听成功/绑定失败/接受连接失败/会话关闭分别更新为 Listening/Failed/Stopped，
+  通过新增的 `EventSink::network_status`（默认空实现，兼容旧宿主）推送到 UI。2.0 在底部状态栏显示
+  「转发 N 个（M 监听）/ SOCKS5 地址 · 状态」，并在「会话 → 转发状态」打开详情对话框（状态、本地监听、
+  远端目标、失败原因）。已用 mock SSH 服务器 + 带端口转发 18080 与 SOCKS5 11080 的档案做 Windows E2E：
+  两个本地端口均实际监听，对话框与日志显示「监听中」。核心单测 79 个通过（新增 netstatus 2 个）。
 - 2.0 内置 MCP 服务：从 1.0 移植 Streamable HTTP 服务（rmcp 3 + axum，无状态 JSON 响应），
   监听 `127.0.0.1:9567/mcp`（`XTSHELL_MCP_PORT` 可覆盖），提供 1.0 相同的 7 个工具：
   create_session / close_session / list_sessions / list_profiles / connect_profile / send_input /
@@ -124,8 +130,8 @@ Next / pending:
   conflict-resolution / cancelled-transfer end-to-end tests; manual host-key accept/reject button test;
   Linux fcitx/ibus IME; Windows clipboard copy/paste automation; release throughput benchmarks; wgpu vs glow
   comparison.
-- 2.0 next features: split the monolithic `src/app.rs` into modules, session-level forwarding/SOCKS5
-  status visibility, packaging/icon/installer, and sharing/serialization migration checks against 1.0 data.
+- 2.0 next features: packaging/icon/installer, and sharing/serialization migration checks against 1.0 data.
+- 2.0 app.rs has been split into `src/app/{events,menu,sidebar,terminal,dialogs,profile_form,settings,session,sftp,zmodem,theme}.rs`.
 
 
 ## Layout

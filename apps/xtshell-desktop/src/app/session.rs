@@ -35,6 +35,7 @@ impl XtShellApp {
             size: (80, 24),
             resize_retry: false,
             status: None,
+            network_status: None,
         });
         self.active = self.tabs.len() - 1;
         self.focus_terminal = true;

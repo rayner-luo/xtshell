@@ -30,4 +30,10 @@ pub trait EventSink: Send + Sync + 'static {
     fn zmodem_progress(&self, session_id: &str, progress: &ZmodemProgress);
     fn zmodem_conflict(&self, session_id: &str, conflict: &ZmodemConflict);
     fn sftp_progress(&self, session_id: &str, progress: &SftpProgress);
+
+    /// SSH local port-forward / SOCKS5 runtime status changed. Default no-op so
+    /// existing hosts that do not render this status keep building.
+    fn network_status(&self, session_id: &str, status: &crate::netstatus::SessionNetworkStatus) {
+        let _ = (session_id, status);
+    }
 }

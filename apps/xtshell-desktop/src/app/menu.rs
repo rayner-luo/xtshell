@@ -81,6 +81,13 @@ impl XtShellApp {
                         app_action = Some(AppAction::ToggleSessionLog);
                         ui.close();
                     }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("转发状态"))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::NetworkStatus);
+                        ui.close();
+                    }
                     let _ = ui.separator();
                     if ui
                         .add_enabled(has_active, egui::Button::new("字体"))
@@ -294,6 +301,7 @@ impl XtShellApp {
                 AppAction::About => self.about_dialog = true,
                 AppAction::AppLog => self.log_dialog = true,
                 AppAction::ToggleSessionLog => self.toggle_session_log(),
+                AppAction::NetworkStatus => self.network_dialog = true,
             }
         }
     }

@@ -86,4 +86,14 @@ impl EventSink for TauriEventSink {
             .app
             .emit(&format!("sftp-progress-{session_id}"), progress);
     }
+
+    fn network_status(
+        &self,
+        session_id: &str,
+        status: &xtshell_core::netstatus::SessionNetworkStatus,
+    ) {
+        let _ = self
+            .app
+            .emit(&format!("session-network-status-{session_id}"), status);
+    }
 }

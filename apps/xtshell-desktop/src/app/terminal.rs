@@ -1,5 +1,7 @@
 use super::*;
-use super::theme::{terminal_font_family, terminal_theme_for};
+use super::theme::{
+    network_state_color, network_state_label, terminal_font_family, terminal_theme_for,
+};
 
 impl XtShellApp {
     pub(super) fn show_terminal_area(&mut self, ui: &mut egui::Ui, req_tx: &UnboundedSender<UiRequest>) {
@@ -76,6 +78,46 @@ impl XtShellApp {
                 if let Some(tab) = self.tabs.get(self.active) {
                     let (cols, rows) = tab.backend.size();
                     ui.label(format!("{}x{} | {} 个标签", cols, rows, self.tabs.len()));
+                    if let Some(network) = &tab.network_status {
+                        if !network.forwards.is_empty() {
+                            let listening = network
+                                .forwards
+                                .iter()
+                                .filter(|forward| forward.state == NetworkState::Listening)
+                                .count();
+                            let failed = network
+                                .forwards
+                                .iter()
+                                .filter(|forward| forward.state == NetworkState::Failed)
+                                .count();
+                            ui.separator();
+                            if failed > 0 {
+                                ui.colored_label(
+                                    network_state_color(NetworkState::Failed),
+                                    format!(
+                                        "转发 {listening}/{}（{failed} 失败）",
+                                        network.forwards.len()
+                                    ),
+                                );
+                            } else {
+                                ui.label(format!(
+                                    "转发 {} 个（{listening} 监听）",
+                                    network.forwards.len()
+                                ));
+                            }
+                        }
+                        if let Some(socks5) = &network.socks5 {
+                            ui.separator();
+                            ui.colored_label(
+                                network_state_color(socks5.state),
+                                format!(
+                                    "SOCKS5 {} · {}",
+                                    socks5.listen,
+                                    network_state_label(socks5.state)
+                                ),
+                            );
+                        }
+                    }
                 } else {
                     ui.label("无活动标签");
                 }

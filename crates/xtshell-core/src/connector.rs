@@ -30,6 +30,13 @@ pub async fn connect_session(
         prompt: Arc::new(move |prompt| prompt_events.host_key_prompt(prompt)),
     };
 
+    if cfg.protocol == "ssh" {
+        runtime
+            .network
+            .register_config(&id, &cfg.forwards, cfg.socks5.as_ref());
+        runtime.publish_network_status(&id);
+    }
+
     let result: Result<Box<dyn TerminalStream>, AppError> = match cfg.protocol.as_str() {
         "ssh" => match ssh::SshStream::connect(
             &cfg.host.clone().unwrap_or_default(),
@@ -51,10 +58,10 @@ pub async fn connect_session(
                 let slot = stream.handle_slot();
                 runtime.sftp.register_handle(&id, slot);
                 // 本地端口转发（仅 SSH）：连接成功后启动本地监听
-                stream.start_forwards(cfg.forwards.clone());
+                stream.start_forwards(id.clone(), cfg.forwards.clone(), runtime.clone());
                 // SOCKS5 动态代理（仅 SSH，仅回环监听）
                 if let Some(socks5) = cfg.socks5.clone() {
-                    stream.start_socks5(socks5);
+                    stream.start_socks5(id.clone(), socks5, runtime.clone());
                 }
                 Ok(Box::new(stream))
             }
@@ -104,6 +111,9 @@ pub async fn connect_session(
             let _ = guard.inject_output_no_sink(&id, format!("{}\r\n", e).as_bytes());
             let _ = guard.mark_closed(&id);
             drop(guard);
+            if runtime.network.mark_session_failed(&id, &e.to_string()) {
+                runtime.publish_network_status(&id);
+            }
             events.session_error(&id, &e.to_string());
             // 认证失败且凭据来自档案：额外通知前端重输（其余错误不回弹输入框）
             if let AppError::AuthFailed(message) = &e {
@@ -210,6 +220,7 @@ fn make_closed_signal(
         // 会话关闭：复位 zmodem 模式并终止泵；SFTP 会话一并失效
         crate::zmodem::reset_on_close(&runtime.zmodem, &id);
         crate::sftp::reset_on_close(&runtime.sftp, &id);
+        runtime.network.remove_session(&id);
         // 若主机密钥确认仍在等待，按拒绝收敛
         runtime.host_key_gate.cancel(&id);
         let mgr2 = mgr.clone();

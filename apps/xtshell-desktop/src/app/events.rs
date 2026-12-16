@@ -111,6 +111,13 @@ impl EventSink for EguiEventSink {
             total: progress.total,
         });
     }
+
+    fn network_status(&self, session_id: &str, status: &SessionNetworkStatus) {
+        self.push(CoreEvent::NetworkStatus {
+            session_id: session_id.to_string(),
+            status: status.clone(),
+        });
+    }
 }
 
 impl XtShellApp {
@@ -141,6 +148,9 @@ impl XtShellApp {
                             tab.closed = true;
                             tab.connected = false;
                             tab.status = Some("连接已断开".to_string());
+                            if let Some(network) = tab.network_status.as_mut() {
+                                network.mark_stopped();
+                            }
                         }
                     }
                 }
@@ -242,6 +252,13 @@ impl XtShellApp {
                 }
                 CoreEvent::ZmodemNotice { message } => {
                     self.zmodem_status = message;
+                }
+                CoreEvent::NetworkStatus { session_id, status } => {
+                    if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
+                        if !tab.closed {
+                            tab.network_status = Some(status);
+                        }
+                    }
                 }
             }
         }

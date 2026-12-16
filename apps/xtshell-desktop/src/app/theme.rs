@@ -133,6 +133,24 @@ pub(super) fn terminal_font_family(value: &str, loaded: &HashSet<String>) -> egu
     }
 }
 
+pub(super) fn network_state_label(state: NetworkState) -> &'static str {
+    match state {
+        NetworkState::Starting => "启动中",
+        NetworkState::Listening => "监听中",
+        NetworkState::Failed => "失败",
+        NetworkState::Stopped => "已停止",
+    }
+}
+
+pub(super) fn network_state_color(state: NetworkState) -> egui::Color32 {
+    match state {
+        NetworkState::Starting => egui::Color32::from_rgb(200, 160, 60),
+        NetworkState::Listening => egui::Color32::from_rgb(80, 170, 100),
+        NetworkState::Failed => egui::Color32::from_rgb(220, 90, 90),
+        NetworkState::Stopped => egui::Color32::from_rgb(140, 140, 140),
+    }
+}
+
 pub(super) fn terminal_theme_for(scheme: &str) -> TerminalTheme {
     TerminalTheme::new(Box::new(terminal_palette(scheme)))
 }

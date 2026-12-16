@@ -1,4 +1,5 @@
 use super::*;
+use super::theme::{network_state_color, network_state_label};
 
 impl XtShellApp {
     pub(super) fn show_settings_dialogs(&mut self, ctx: &egui::Context) {
@@ -577,6 +578,109 @@ impl XtShellApp {
             } else if open && !cancel {
                 self.auth_retry = Some(retry);
             }
+        }
+    }
+}
+impl XtShellApp {
+    pub(super) fn show_network_dialog(&mut self, ctx: &egui::Context) {
+        if !self.network_dialog {
+            return;
+        }
+        let mut open = true;
+        let mut should_close = false;
+        let active = self.tabs.get(self.active);
+        let title = active.map(|tab| tab.title.clone());
+        let protocol = active.map(|tab| tab.protocol.clone()).unwrap_or_default();
+        let closed = active.map(|tab| tab.closed).unwrap_or(false);
+        let status = active.and_then(|tab| tab.network_status.clone());
+        egui::Window::new("转发/SOCKS5 状态")
+            .collapsible(false)
+            .resizable(true)
+            .default_width(520.0)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                if let Some(title) = &title {
+                    ui.label(format!("当前会话：{title}"));
+                    if closed {
+                        ui.colored_label(
+                            network_state_color(NetworkState::Stopped),
+                            "会话已断开，转发与 SOCKS5 已停止",
+                        );
+                    }
+                    ui.separator();
+                    if protocol != "ssh" {
+                        ui.label("仅 SSH 会话支持本地端口转发与 SOCKS5 动态代理");
+                    } else if let Some(status) = &status {
+                        ui.strong("SOCKS5 动态代理");
+                        if let Some(socks5) = &status.socks5 {
+                            ui.horizontal(|ui| {
+                                ui.colored_label(
+                                    network_state_color(socks5.state),
+                                    network_state_label(socks5.state),
+                                );
+                                ui.monospace(&socks5.listen);
+                            });
+                            if let Some(message) = &socks5.message {
+                                ui.colored_label(egui::Color32::from_rgb(220, 90, 90), message);
+                            }
+                        } else {
+                            ui.weak("未配置或未启用");
+                        }
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.strong("本地端口转发");
+                        if status.forwards.is_empty() {
+                            ui.weak("未配置");
+                        } else {
+                            egui::Grid::new("xtshell-network-forward-grid")
+                                .num_columns(3)
+                                .spacing([12.0, 6.0])
+                                .show(ui, |ui| {
+                                    ui.strong("状态");
+                                    ui.strong("本地监听");
+                                    ui.strong("远端目标");
+                                    ui.end_row();
+                                    for forward in &status.forwards {
+                                        ui.colored_label(
+                                            network_state_color(forward.state),
+                                            network_state_label(forward.state),
+                                        );
+                                        ui.monospace(&forward.local);
+                                        ui.monospace(&forward.remote);
+                                        ui.end_row();
+                                        if let Some(message) = &forward.message {
+                                            ui.label("");
+                                            ui.colored_label(
+                                                egui::Color32::from_rgb(220, 90, 90),
+                                                message,
+                                            );
+                                            ui.end_row();
+                                        }
+                                    }
+                                });
+                        }
+                    } else if closed {
+                        ui.label("会话已断开");
+                    } else if protocol == "ssh" {
+                        ui.label("尚未收到转发/SOCKS5 状态（未配置或仍在连接）");
+                    }
+                } else {
+                    ui.label("没有活动会话");
+                }
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new("关闭")
+                                .fill(ui.visuals().selection.bg_fill),
+                        )
+                        .clicked()
+                    {
+                        should_close = true;
+                    }
+                });
+            });
+        if !open || should_close {
+            self.network_dialog = false;
         }
     }
 }
