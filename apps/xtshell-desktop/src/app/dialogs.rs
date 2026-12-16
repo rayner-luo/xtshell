@@ -1,5 +1,5 @@
 use super::*;
-use super::theme::{network_state_color, network_state_label};
+use super::theme::{dialog_footer, network_state_color, network_state_label};
 
 impl XtShellApp {
     pub(super) fn show_settings_dialogs(&mut self, ctx: &egui::Context) {
@@ -13,12 +13,14 @@ impl XtShellApp {
             let can_save = active_profile_id.is_some();
             egui::Window::new("会话字体设置")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(false)
+                .default_width(380.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     egui::Grid::new("poc-font-dialog-grid")
                         .num_columns(2)
-                        .spacing([8.0, 6.0])
+                        .spacing([12.0, 12.0])
                         .show(ui, |ui| {
                             ui.label("字体族");
                             egui::ComboBox::from_id_salt("poc-font-dialog-family")
@@ -51,7 +53,7 @@ impl XtShellApp {
                         );
                     });
                     ui.label("只对当前会话生效。");
-                    ui.horizontal(|ui| {
+                    dialog_footer(ui, |ui| {
                         if ui
                             .add_enabled(
                                 can_save,
@@ -86,14 +88,16 @@ impl XtShellApp {
             let target = self.tabs.get(self.active).map(|tab| tab.title.clone());
             egui::Window::new("输出编码")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(false)
+                .default_width(360.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     if let Some(target) = &target {
                         ui.label(format!("作用于当前会话：{target}"));
                         egui::Grid::new("poc-encoding-dialog-grid")
                             .num_columns(2)
-                            .spacing([8.0, 6.0])
+                            .spacing([12.0, 12.0])
                             .show(ui, |ui| {
                                 ui.label("编码");
                                 egui::ComboBox::from_id_salt("poc-encoding-dialog")
@@ -116,10 +120,7 @@ impl XtShellApp {
                     } else {
                         ui.label("当前没有激活会话");
                     }
-                    ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            cancel = true;
-                        }
+                    dialog_footer(ui, |ui| {
                         if ui
                             .add_enabled(
                                 target.is_some(),
@@ -129,6 +130,9 @@ impl XtShellApp {
                             .clicked()
                         {
                             apply = true;
+                        }
+                        if ui.button("取消").clicked() {
+                            cancel = true;
                         }
                     });
                 });
@@ -148,12 +152,14 @@ impl XtShellApp {
             let can_save = active_profile_id.is_some();
             egui::Window::new("会话配色")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(false)
+                .default_width(340.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     egui::Grid::new("poc-appearance-dialog-grid")
                         .num_columns(2)
-                        .spacing([8.0, 6.0])
+                        .spacing([12.0, 12.0])
                         .show(ui, |ui| {
                             ui.label("颜色");
                             egui::ComboBox::from_id_salt("poc-appearance-dialog")
@@ -174,10 +180,7 @@ impl XtShellApp {
                             ui.end_row();
                         });
                     ui.label("只对当前终端生效，不影响窗口颜色。");
-                    ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            cancel = true;
-                        }
+                    dialog_footer(ui, |ui| {
                         if ui
                             .add_enabled(
                                 can_save,
@@ -187,6 +190,9 @@ impl XtShellApp {
                             .clicked()
                         {
                             save = true;
+                        }
+                        if ui.button("取消").clicked() {
+                            cancel = true;
                         }
                     });
                 });
@@ -205,12 +211,14 @@ impl XtShellApp {
             let mut cancel = false;
             egui::Window::new("默认设置")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(false)
+                .default_width(460.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     egui::Grid::new("poc-defaults-dialog-grid")
                         .num_columns(2)
-                        .spacing([8.0, 6.0])
+                        .spacing([12.0, 12.0])
                         .show(ui, |ui| {
                             ui.label("字体");
                             egui::ComboBox::from_id_salt("poc-defaults-font")
@@ -295,10 +303,7 @@ impl XtShellApp {
                             );
                             ui.end_row();
                         });
-                    ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            cancel = true;
-                        }
+                    dialog_footer(ui, |ui| {
                         if ui
                             .add(
                                 egui::Button::new("保存")
@@ -307,6 +312,9 @@ impl XtShellApp {
                             .clicked()
                         {
                             save = true;
+                        }
+                        if ui.button("取消").clicked() {
+                            cancel = true;
                         }
                     });
                 });
@@ -324,12 +332,14 @@ impl XtShellApp {
             let mut should_close = false;
             egui::Window::new("关于")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(false)
+                .default_width(420.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     egui::Grid::new("poc-about-grid")
                         .num_columns(2)
-                        .spacing([12.0, 6.0])
+                        .spacing([12.0, 10.0])
                         .show(ui, |ui| {
                             ui.label("版本");
                             ui.label(concat!(env!("CARGO_PKG_VERSION"), " (egui)"));
@@ -347,7 +357,7 @@ impl XtShellApp {
                             );
                             ui.end_row();
                         });
-                    ui.horizontal(|ui| {
+                    dialog_footer(ui, |ui| {
                         if ui
                             .add(
                                 egui::Button::new("关闭")
@@ -374,12 +384,14 @@ impl XtShellApp {
             let mcp_ready = self.mcp_ready.load(Ordering::SeqCst);
             egui::Window::new("MCP 服务")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(false)
+                .default_width(460.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     egui::Grid::new("poc-mcp-grid")
                         .num_columns(2)
-                        .spacing([12.0, 6.0])
+                        .spacing([12.0, 10.0])
                         .show(ui, |ui| {
                             ui.label("名称");
                             ui.label("xtshell-mcp");
@@ -405,15 +417,7 @@ impl XtShellApp {
                             ui.end_row();
                         });
                     ui.label("外部 agent 可通过此地址连接本地 MCP 服务");
-                    ui.horizontal(|ui| {
-                        if ui.button("复制 URL").clicked() {
-                            ctx.copy_text(mcp_url.clone());
-                            self.status = "已复制 MCP URL".to_string();
-                        }
-                        if ui.button("复制配置").clicked() {
-                            ctx.copy_text(mcp_config.clone());
-                            self.status = "已复制 MCP 配置".to_string();
-                        }
+                    dialog_footer(ui, |ui| {
                         if ui
                             .add(
                                 egui::Button::new("关闭")
@@ -422,6 +426,14 @@ impl XtShellApp {
                             .clicked()
                         {
                             should_close = true;
+                        }
+                        if ui.button("复制配置").clicked() {
+                            ctx.copy_text(mcp_config.clone());
+                            self.status = "已复制 MCP 配置".to_string();
+                        }
+                        if ui.button("复制 URL").clicked() {
+                            ctx.copy_text(mcp_url.clone());
+                            self.status = "已复制 MCP URL".to_string();
                         }
                     });
                 });
@@ -437,8 +449,9 @@ impl XtShellApp {
             let lines = xtshell_core::applog::tail(200);
             egui::Window::new("启动日志")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(true)
-                .default_width(600.0)
+                .default_width(760.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     ui.label(
@@ -457,13 +470,7 @@ impl XtShellApp {
                                 ui.label(line);
                             }
                         });
-                    ui.horizontal(|ui| {
-                        if ui.button("刷新").clicked() {
-                            ctx.request_repaint();
-                        }
-                        if ui.button("清空").clicked() {
-                            xtshell_core::applog::clear();
-                        }
+                    dialog_footer(ui, |ui| {
                         if ui
                             .add(
                                 egui::Button::new("关闭")
@@ -472,6 +479,12 @@ impl XtShellApp {
                             .clicked()
                         {
                             should_close = true;
+                        }
+                        if ui.button("清空").clicked() {
+                            xtshell_core::applog::clear();
+                        }
+                        if ui.button("刷新").clicked() {
+                            ctx.request_repaint();
                         }
                     });
                 });
@@ -487,13 +500,15 @@ impl XtShellApp {
             let mut decision: Option<bool> = None;
             egui::Window::new("确认 SSH 主机密钥")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(false)
+                .default_width(460.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     ui.label(format!("首次连接到 {}:{}", prompt.host, prompt.port));
                     ui.label(format!("{}  {}", prompt.key_type, prompt.fingerprint));
                     ui.label("接受后将写入 known_hosts 文件。");
-                    ui.horizontal(|ui| {
+                    dialog_footer(ui, |ui| {
                         if ui.button("接受").clicked() {
                             decision = Some(true);
                         }
@@ -520,7 +535,9 @@ impl XtShellApp {
             let mut cancel = false;
             egui::Window::new("SSH 认证失败")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(false)
+                .default_width(380.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     ui.label(format!("档案「{}」认证失败。", retry.name));
@@ -533,7 +550,7 @@ impl XtShellApp {
                             egui::TextEdit::singleline(&mut retry.password).password(true),
                         );
                     });
-                    ui.horizontal(|ui| {
+                    dialog_footer(ui, |ui| {
                         if ui.button("重试").clicked() {
                             submit = true;
                         }
@@ -595,6 +612,7 @@ impl XtShellApp {
         let status = active.and_then(|tab| tab.network_status.clone());
         egui::Window::new("转发/SOCKS5 状态")
             .collapsible(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .resizable(true)
             .default_width(520.0)
             .open(&mut open)
@@ -634,7 +652,7 @@ impl XtShellApp {
                         } else {
                             egui::Grid::new("xtshell-network-forward-grid")
                                 .num_columns(3)
-                                .spacing([12.0, 6.0])
+                                .spacing([12.0, 10.0])
                                 .show(ui, |ui| {
                                     ui.strong("状态");
                                     ui.strong("本地监听");
@@ -667,7 +685,7 @@ impl XtShellApp {
                 } else {
                     ui.label("没有活动会话");
                 }
-                ui.horizontal(|ui| {
+                dialog_footer(ui, |ui| {
                     if ui
                         .add(
                             egui::Button::new("关闭")

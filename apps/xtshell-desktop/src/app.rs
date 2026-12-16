@@ -34,7 +34,7 @@ mod terminal;
 mod theme;
 mod zmodem;
 
-use theme::{app_data_dir, decoder_for_encoding, install_fonts};
+use theme::{app_data_dir, configure_style, decoder_for_encoding, install_fonts};
 
 #[derive(Clone)]
 struct TerminalDefaults {
@@ -929,6 +929,7 @@ impl XtShellApp {
         } else {
             egui::Visuals::light()
         });
+        configure_style(&cc.egui_ctx);
         xtshell_core::applog::init(&data_dir);
         log::info!("2.0 数据目录: {}", data_dir.display());
 

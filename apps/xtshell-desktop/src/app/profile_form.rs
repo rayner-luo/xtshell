@@ -1,4 +1,5 @@
 use super::*;
+use super::theme::dialog_footer;
 
 impl XtShellApp {
     pub(super) fn show_profile_form(&mut self, ctx: &egui::Context) {
@@ -15,7 +16,9 @@ impl XtShellApp {
             };
             egui::Window::new(title)
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(true)
+                .default_width(560.0)
                 .open(&mut open)
                 .show(ctx, |ui| {
                     ui.horizontal(|ui| {
@@ -36,7 +39,7 @@ impl XtShellApp {
                         "terminal" => {
                             egui::Grid::new("profile-terminal-grid")
                                 .num_columns(2)
-                                .spacing([8.0, 6.0])
+                                .spacing([12.0, 12.0])
                                 .show(ui, |ui| {
                                     ui.label("编码");
                                     egui::ComboBox::from_id_salt("profile-encoding")
@@ -129,7 +132,7 @@ impl XtShellApp {
                                 let mut remove: Option<usize> = None;
                                 egui::Grid::new("profile-forward-grid")
                                     .num_columns(5)
-                                    .spacing([6.0, 4.0])
+                                    .spacing([10.0, 8.0])
                                     .show(ui, |ui| {
                                         ui.label("本地地址");
                                         ui.label("本地端口");
@@ -177,7 +180,7 @@ impl XtShellApp {
                         _ => {
                             egui::Grid::new("profile-general-grid")
                                 .num_columns(2)
-                                .spacing([8.0, 6.0])
+                                .spacing([12.0, 12.0])
                                 .show(ui, |ui| {
                                     ui.label("协议");
                                     egui::ComboBox::from_id_salt("profile-protocol")
@@ -501,12 +504,8 @@ impl XtShellApp {
                     if !form.error.is_empty() {
                         ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &form.error);
                     }
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.button("取消").clicked() {
-                            cancel = true;
-                        }
-                        let submit_label = if form.connect { "连接" } else { "保存" };
+                    let submit_label = if form.connect { "连接" } else { "保存" };
+                    dialog_footer(ui, |ui| {
                         if ui
                             .add(
                                 egui::Button::new(submit_label)
@@ -515,6 +514,9 @@ impl XtShellApp {
                             .clicked()
                         {
                             save = true;
+                        }
+                        if ui.button("取消").clicked() {
+                            cancel = true;
                         }
                     });
                 });

@@ -1,4 +1,5 @@
 use super::*;
+use super::theme::dialog_footer;
 
 impl XtShellApp {
     pub(super) fn start_zmodem_receive(&mut self, session_id: &str, dir: &str) {
@@ -88,13 +89,15 @@ impl XtShellApp {
             let mut action: Option<ZmodemUiAction> = None;
             egui::Window::new("ZMODEM")
                 .collapsible(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .resizable(false)
+                .default_width(480.0)
                 .open(&mut open)
                 .show(ctx, |ui| match &mut prompt {
                     ZmodemPrompt::AskDir { dir, .. } => {
                         ui.label("远端正在发送文件（sz）。选择保存目录：");
                         ui.text_edit_singleline(dir);
-                        ui.horizontal(|ui| {
+                        dialog_footer(ui, |ui| {
                             if ui.button("开始接收").clicked() {
                                 action = Some(ZmodemUiAction::AcceptDir);
                             }
@@ -110,7 +113,7 @@ impl XtShellApp {
                                 .desired_rows(4)
                                 .desired_width(420.0),
                         );
-                        ui.horizontal(|ui| {
+                        dialog_footer(ui, |ui| {
                             if ui.button("开始发送").clicked() {
                                 action = Some(ZmodemUiAction::AcceptFiles);
                             }
@@ -121,7 +124,7 @@ impl XtShellApp {
                     }
                     ZmodemPrompt::Request { .. } => {
                         ui.label("检测到 ZMODEM 会话，方向未知。");
-                        ui.horizontal(|ui| {
+                        dialog_footer(ui, |ui| {
                             if ui.button("接收（选择目录）").clicked() {
                                 action = Some(ZmodemUiAction::ChooseDir);
                             }
@@ -136,7 +139,7 @@ impl XtShellApp {
                     ZmodemPrompt::Conflict { name, dest, size, .. } => {
                         ui.label(format!("接收文件冲突: {name}（{size} 字节）"));
                         ui.label(format!("目标: {dest}"));
-                        ui.horizontal(|ui| {
+                        dialog_footer(ui, |ui| {
                             if ui.button("覆盖").clicked() {
                                 action = Some(ZmodemUiAction::Conflict("overwrite"));
                             }

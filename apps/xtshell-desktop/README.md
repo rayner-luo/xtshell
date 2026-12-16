@@ -108,6 +108,12 @@ cargo run --bin xtshell2
   create_session / close_session / list_sessions / list_profiles / connect_profile / send_input /
   get_output。MCP 对话框显示监听状态并支持复制 URL/配置。无头探针 `examples/mcp_probe.rs`
   已验证 `tools/list` 与 `create_session(local)` 调用；GUI 启动时自动启动该服务。
+- 2.0 UI 交互修复与 1.0 间距对齐：会话树每行改为整行 click_and_drag 响应（响应在内容之后注册，避免 Label 抢占
+  点击；同时关闭全局 `selectable_labels`）：单击文件夹行展开/折叠，右键文件夹/档案弹出菜单，双击档案连接；
+  Windows 自动化验证了文件夹展开、右键菜单、双击打开第二个标签。菜单下拉项固定 232px 宽，含图标列和右对齐
+  快捷键列（新建 Ctrl+N）。弹出窗口全部 anchor 居中，标题 Heading 与主窗口 Body 同字号（14px），窗口边距
+  16/12，表单 Grid 间距 12px；底部按钮统一 `dialog_footer`（分隔线 + 右对齐）——档案表单、设置窗口、主机密钥、
+  认证重试、SFTP 输入、ZMODEM 均生效。已用 Windows 截图核对新建会话对话框与文件菜单。
 - Core robustness fix: the closed-signal callback no longer calls `tokio::spawn` unconditionally; when the
   local PTY waiter thread closes a session outside a Tokio runtime it falls back to a tiny current-thread
   runtime before `mark_closed`, avoiding a panic. Core tests: 77 pass.
@@ -134,7 +140,8 @@ cargo run --bin xtshell2
 Next / pending:
 
 - Remaining verification: SFTP upload/download native dialog click automation; sidebar DnD/collapse,
-  SFTP-tab layout, disconnect/reconnect and clipboard UI click-throughs; ZMODEM send-direction /
+  SFTP-tab layout, disconnect/reconnect and clipboard UI click-throughs (tree click/context/double-click is now
+  automation-verified); ZMODEM send-direction /
   conflict-resolution / cancelled-transfer end-to-end tests; manual host-key accept/reject button test;
   Linux fcitx/ibus IME; Windows clipboard copy/paste automation; release throughput benchmarks; wgpu vs glow
   comparison.

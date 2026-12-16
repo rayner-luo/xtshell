@@ -1,5 +1,6 @@
 use super::*;
 use super::sftp::{parent_remote_path, remote_join, show_sftp_panel_ui};
+use super::theme::dialog_footer;
 
 impl XtShellApp {
     pub(super) fn handle_profile_action(&mut self, ctx: &egui::Context, action: ProfileTreeAction) {
@@ -306,7 +307,9 @@ impl XtShellApp {
                 let mut cancel = false;
                 egui::Window::new(dialog.title.as_str())
                     .collapsible(false)
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                     .resizable(false)
+                    .default_width(340.0)
                     .open(&mut open)
                     .show(ctx, |ui| {
                         ui.label(&dialog.message);
@@ -322,10 +325,7 @@ impl XtShellApp {
                                 &dialog.error,
                             );
                         }
-                        ui.horizontal(|ui| {
-                            if ui.button("取消").clicked() {
-                                cancel = true;
-                            }
+                        dialog_footer(ui, |ui| {
                             if ui
                                 .add(
                                     egui::Button::new("确定")
@@ -334,6 +334,9 @@ impl XtShellApp {
                                 .clicked()
                             {
                                 confirm = true;
+                            }
+                            if ui.button("取消").clicked() {
+                                cancel = true;
                             }
                         });
                     });
@@ -435,110 +438,121 @@ fn show_profile_tree_ui(
         .filter(|profile| profile.folder.as_deref() == parent)
         .collect();
     sessions.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    let row_width = ui.available_width();
 
     for folder in folders {
         let is_expanded = expanded.contains(&folder.id);
-        let drag_response = ui
-            .dnd_drag_source(
-                ui.scope_id().with(("poc-folder-drag", folder.id.as_str())),
-                DragItem::Folder(folder.id.clone()),
-                |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(8.0 + depth as f32 * 14.0);
-                        let caret = if is_expanded { "▾" } else { "▸" };
-                        if ui
-                            .add(egui::Label::new(caret).sense(egui::Sense::click()))
-                            .clicked()
-                        {
-                            *action =
-                                Some(ProfileTreeAction::ToggleFolder(folder.id.clone()));
-                        }
-                        let editing = sidebar_edit
-                            .as_ref()
-                            .map(|edit| edit.folder && edit.id == folder.id)
-                            .unwrap_or(false);
-                        if editing {
-                            show_sidebar_edit(ui, sidebar_edit, true, &folder.id, action);
-                        } else {
-                            let name_response =
-                                ui.selectable_label(false, format!("📁 {}", folder.name));
-                            if name_response.double_clicked() {
-                                *action = Some(ProfileTreeAction::StartRename {
-                                    folder: true,
-                                    id: folder.id.clone(),
-                                    value: folder.name.clone(),
-                                });
-                            }
-                            name_response.context_menu(|ui| {
-                                if ui.button("新建连接").clicked() {
-                                    *action = Some(ProfileTreeAction::NewConnection {
-                                        folder: Some(folder.id.clone()),
-                                    });
-                                    ui.close();
-                                }
-                                if ui.button("新建目录").clicked() {
-                                    *action = Some(ProfileTreeAction::NewFolder {
-                                        parent: Some(folder.id.clone()),
-                                    });
-                                    ui.close();
-                                }
-                                if ui.button("重命名").clicked() {
-                                    *action = Some(ProfileTreeAction::StartRename {
-                                        folder: true,
-                                        id: folder.id.clone(),
-                                        value: folder.name.clone(),
-                                    });
-                                    ui.close();
-                                }
-                                if ui.button("删除").clicked() {
-                                    *action = Some(ProfileTreeAction::DeleteFolder(
-                                        folder.id.clone(),
-                                    ));
-                                    ui.close();
-                                }
-                            });
-                            let child_count = tree
-                                .folders
-                                .iter()
-                                .filter(|child| {
-                                    child.parent.as_deref() == Some(folder.id.as_str())
-                                })
-                                .count()
-                                + tree
-                                    .sessions
-                                    .iter()
-                                    .filter(|profile| {
-                                        profile.folder.as_deref()
-                                            == Some(folder.id.as_str())
-                                    })
-                                    .count();
-                            if child_count > 0 {
-                                ui.add(egui::Label::new(
-                                    egui::RichText::new(child_count.to_string())
-                                        .weak()
-                                        .small(),
-                                ));
-                            }
-                        }
-                    });
-                },
-            )
-            .response;
-        if let Some(payload) = drag_response.dnd_release_payload::<DragItem>() {
-            match payload.as_ref() {
-                DragItem::Folder(dragged) if dragged != &folder.id => {
-                    *action = Some(ProfileTreeAction::MoveFolder {
-                        id: dragged.clone(),
-                        parent: Some(folder.id.clone()),
-                    });
-                }
-                DragItem::Profile(id) => {
-                    *action = Some(ProfileTreeAction::MoveProfile {
-                        id: id.clone(),
+        let editing = sidebar_edit
+            .as_ref()
+            .map(|edit| edit.folder && edit.id == folder.id)
+            .unwrap_or(false);
+        let row_id = ui.scope_id().with(("xtshell-folder-row", folder.id.as_str()));
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(row_width, 26.0),
+            egui::Sense::hover(),
+        );
+        let pointer_inside = ui.rect_contains_pointer(rect);
+        if pointer_inside
+            && egui::DragAndDrop::payload::<DragItem>(ui.ctx()).is_some()
+        {
+            ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius::same(3),
+                ui.visuals().selection.bg_fill,
+            );
+        } else if pointer_inside {
+            ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius::same(3),
+                ui.visuals().widgets.hovered.bg_fill,
+            );
+        }
+        let mut row_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        row_ui.spacing_mut().item_spacing.x = 4.0;
+        row_ui.add_space(8.0 + depth as f32 * 14.0);
+        if editing {
+            show_sidebar_edit(&mut row_ui, sidebar_edit, true, &folder.id, action);
+        } else {
+            row_ui.label(if is_expanded { "▾" } else { "▸" });
+            row_ui.label(format!("📁 {}", folder.name));
+            let child_count = tree
+                .folders
+                .iter()
+                .filter(|child| child.parent.as_deref() == Some(folder.id.as_str()))
+                .count()
+                + tree
+                    .sessions
+                    .iter()
+                    .filter(|profile| profile.folder.as_deref() == Some(folder.id.as_str()))
+                    .count();
+            if child_count > 0 {
+                row_ui.label(
+                    egui::RichText::new(child_count.to_string())
+                        .weak()
+                        .small(),
+                );
+            }
+        }
+        if !editing {
+            // Register the row interaction after its labels so it is the topmost
+            // click/drag target; labels otherwise swallow pointer events.
+            let response = ui.interact(rect, row_id, egui::Sense::click_and_drag());
+            response.dnd_set_drag_payload(DragItem::Folder(folder.id.clone()));
+            if response.double_clicked() {
+                *action = Some(ProfileTreeAction::StartRename {
+                    folder: true,
+                    id: folder.id.clone(),
+                    value: folder.name.clone(),
+                });
+            } else if response.clicked() {
+                *action = Some(ProfileTreeAction::ToggleFolder(folder.id.clone()));
+            }
+            response.context_menu(|ui| {
+                if ui.button("新建连接").clicked() {
+                    *action = Some(ProfileTreeAction::NewConnection {
                         folder: Some(folder.id.clone()),
                     });
+                    ui.close();
                 }
-                _ => {}
+                if ui.button("新建目录").clicked() {
+                    *action = Some(ProfileTreeAction::NewFolder {
+                        parent: Some(folder.id.clone()),
+                    });
+                    ui.close();
+                }
+                if ui.button("重命名").clicked() {
+                    *action = Some(ProfileTreeAction::StartRename {
+                        folder: true,
+                        id: folder.id.clone(),
+                        value: folder.name.clone(),
+                    });
+                    ui.close();
+                }
+                if ui.button("删除").clicked() {
+                    *action = Some(ProfileTreeAction::DeleteFolder(folder.id.clone()));
+                    ui.close();
+                }
+            });
+            if let Some(payload) = response.dnd_release_payload::<DragItem>() {
+                match payload.as_ref() {
+                    DragItem::Folder(dragged) if dragged != &folder.id => {
+                        *action = Some(ProfileTreeAction::MoveFolder {
+                            id: dragged.clone(),
+                            parent: Some(folder.id.clone()),
+                        });
+                    }
+                    DragItem::Profile(id) => {
+                        *action = Some(ProfileTreeAction::MoveProfile {
+                            id: id.clone(),
+                            folder: Some(folder.id.clone()),
+                        });
+                    }
+                    _ => {}
+                }
             }
         }
         if is_expanded {
@@ -555,71 +569,81 @@ fn show_profile_tree_ui(
     }
 
     for profile in sessions {
-        let _ = ui.dnd_drag_source(
-            ui.scope_id().with(("poc-profile-drag", profile.id.as_str())),
-            DragItem::Profile(profile.id.clone()),
-            |ui| {
-                ui.horizontal(|ui| {
-                    ui.add_space(8.0 + depth as f32 * 14.0 + 14.0);
-                    let tag = match profile.protocol.as_str() {
-                        "ssh" => "SSH",
-                        "telnet" => "TEL",
-                        "serial" => "SER",
-                        "local" => "LOC",
-                        _ => "?",
-                    };
-                    ui.add(egui::Label::new(
-                        egui::RichText::new(tag)
-                            .small()
-                            .strong()
-                            .color(ui.visuals().hyperlink_color),
-                    ));
-                    let editing = sidebar_edit
-                        .as_ref()
-                        .map(|edit| !edit.folder && edit.id == profile.id)
-                        .unwrap_or(false);
-                    if editing {
-                        show_sidebar_edit(ui, sidebar_edit, false, &profile.id, action);
-                    } else {
-                        let name_response =
-                            ui.selectable_label(false, profile.name.as_str());
-                        if name_response.double_clicked() {
-                            *action = Some(ProfileTreeAction::Launch {
-                                id: profile.id.clone(),
-                                name: profile.name.clone(),
-                            });
-                        }
-                        name_response.context_menu(|ui| {
-                            if ui.button("连接").clicked() {
-                                *action = Some(ProfileTreeAction::Launch {
-                                    id: profile.id.clone(),
-                                    name: profile.name.clone(),
-                                });
-                                ui.close();
-                            }
-                            if ui.button("编辑").clicked() {
-                                *action = Some(ProfileTreeAction::Edit(profile.clone()));
-                                ui.close();
-                            }
-                            if ui.button("重命名").clicked() {
-                                *action = Some(ProfileTreeAction::StartRename {
-                                    folder: false,
-                                    id: profile.id.clone(),
-                                    value: profile.name.clone(),
-                                });
-                                ui.close();
-                            }
-                            if ui.button("删除").clicked() {
-                                *action = Some(ProfileTreeAction::DeleteProfile(
-                                    profile.id.clone(),
-                                ));
-                                ui.close();
-                            }
-                        });
-                    }
-                });
-            },
+        let editing = sidebar_edit
+            .as_ref()
+            .map(|edit| !edit.folder && edit.id == profile.id)
+            .unwrap_or(false);
+        let row_id = ui.scope_id().with(("xtshell-profile-row", profile.id.as_str()));
+        let (rect, _) = ui.allocate_exact_size(
+            egui::vec2(row_width, 26.0),
+            egui::Sense::hover(),
         );
+        if ui.rect_contains_pointer(rect) {
+            ui.painter().rect_filled(
+                rect,
+                egui::CornerRadius::same(3),
+                ui.visuals().widgets.hovered.bg_fill,
+            );
+        }
+        let mut row_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        row_ui.spacing_mut().item_spacing.x = 6.0;
+        row_ui.add_space(8.0 + depth as f32 * 14.0 + 14.0);
+        let tag = match profile.protocol.as_str() {
+            "ssh" => "SSH",
+            "telnet" => "TEL",
+            "serial" => "SER",
+            "local" => "LOC",
+            _ => "?",
+        };
+        row_ui.add(egui::Label::new(
+            egui::RichText::new(tag)
+                .small()
+                .strong()
+                .color(ui.visuals().hyperlink_color),
+        ));
+        if editing {
+            show_sidebar_edit(&mut row_ui, sidebar_edit, false, &profile.id, action);
+        } else {
+            row_ui.label(profile.name.as_str());
+        }
+        if !editing {
+            let response = ui.interact(rect, row_id, egui::Sense::click_and_drag());
+            response.dnd_set_drag_payload(DragItem::Profile(profile.id.clone()));
+            if response.double_clicked() {
+                *action = Some(ProfileTreeAction::Launch {
+                    id: profile.id.clone(),
+                    name: profile.name.clone(),
+                });
+            }
+            response.context_menu(|ui| {
+                if ui.button("连接").clicked() {
+                    *action = Some(ProfileTreeAction::Launch {
+                        id: profile.id.clone(),
+                        name: profile.name.clone(),
+                    });
+                    ui.close();
+                }
+                if ui.button("编辑").clicked() {
+                    *action = Some(ProfileTreeAction::Edit(profile.clone()));
+                    ui.close();
+                }
+                if ui.button("重命名").clicked() {
+                    *action = Some(ProfileTreeAction::StartRename {
+                        folder: false,
+                        id: profile.id.clone(),
+                        value: profile.name.clone(),
+                    });
+                    ui.close();
+                }
+                if ui.button("删除").clicked() {
+                    *action = Some(ProfileTreeAction::DeleteProfile(profile.id.clone()));
+                    ui.close();
+                }
+            });
+        }
     }
 }
-

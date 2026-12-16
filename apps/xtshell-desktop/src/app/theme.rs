@@ -1,5 +1,37 @@
 use super::*;
 
+pub(super) fn configure_style(ctx: &egui::Context) {
+    ctx.all_styles_mut(|style| {
+        let body_size = style
+            .text_styles
+            .get(&egui::TextStyle::Body)
+            .map(|font| font.size)
+            .unwrap_or(14.0);
+        style.text_styles.insert(
+            egui::TextStyle::Heading,
+            egui::FontId::proportional(body_size),
+        );
+        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.spacing.window_margin = egui::Margin::symmetric(16, 12);
+        style.spacing.menu_margin = egui::Margin::symmetric(4, 4);
+        // Labels in clickable rows (tree/menu) must not steal pointer interactions.
+        style.interaction.selectable_labels = false;
+    });
+}
+
+pub(super) fn dialog_footer(
+    ui: &mut egui::Ui,
+    add_buttons: impl FnOnce(&mut egui::Ui),
+) {
+    ui.add_space(8.0);
+    ui.separator();
+    ui.add_space(4.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        add_buttons(ui);
+    });
+}
+
 pub(super) fn app_data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("XTSHELL_DATA_DIR") {
         if !dir.trim().is_empty() {
