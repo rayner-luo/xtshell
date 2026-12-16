@@ -24,5 +24,9 @@ rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "t
 encoding_rs = "0.8"
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 chrono = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
 xtshell-core = { path = "../../crates/xtshell-core" }
 xtshell-terminal = { path = "../../crates/xtshell-terminal" }
+
+[build-dependencies]
+tauri-winres = "0.3"

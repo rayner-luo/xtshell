@@ -95,6 +95,14 @@ cargo run --bin xtshell2
   「转发 N 个（M 监听）/ SOCKS5 地址 · 状态」，并在「会话 → 转发状态」打开详情对话框（状态、本地监听、
   远端目标、失败原因）。已用 mock SSH 服务器 + 带端口转发 18080 与 SOCKS5 11080 的档案做 Windows E2E：
   两个本地端口均实际监听，对话框与日志显示「监听中」。核心单测 79 个通过（新增 netstatus 2 个）。
+- 2.0 图标与打包：窗口/任务栏图标通过 eframe 加载 `src-tauri/icons/icon.png`；Windows 可执行文件
+  通过 `build.rs` + tauri-winres 嵌入 `icon.ico`（已用 llvm-readobj 确认存在 ICON 资源，6 个图标）。
+  提供 `scripts/package-linux.sh`（release 二进制 + 图标 + `xtshell2.desktop` + README/LICENSE 打成
+  `dist/xtshell2-<version>-linux-<arch>.tar.gz`）与 `scripts/package-windows.sh`（cargo-xwin 交叉构建后
+  打便携包，有 zip 用 zip，否则 tar.gz），桌面入口模板在 `packaging/xtshell2.desktop`。
+- 1.0 数据迁移验证：将真实 1.0 的 `%APPDATA%\com.rayner.xtshell`（sessions.yaml/secret.key/known_hosts/
+  zmodem）复制到临时目录后，以 `XTSHELL_DATA_DIR` 启动 2.0（Windows 截图验证）：1.0 的文件夹与
+  会话档案全部正常加载显示；2.0 新设置保存在独立的 `settings.json`，不改动 1.0 数据。
 - 2.0 内置 MCP 服务：从 1.0 移植 Streamable HTTP 服务（rmcp 3 + axum，无状态 JSON 响应），
   监听 `127.0.0.1:9567/mcp`（`XTSHELL_MCP_PORT` 可覆盖），提供 1.0 相同的 7 个工具：
   create_session / close_session / list_sessions / list_profiles / connect_profile / send_input /
@@ -130,7 +138,7 @@ Next / pending:
   conflict-resolution / cancelled-transfer end-to-end tests; manual host-key accept/reject button test;
   Linux fcitx/ibus IME; Windows clipboard copy/paste automation; release throughput benchmarks; wgpu vs glow
   comparison.
-- 2.0 next features: packaging/icon/installer, and sharing/serialization migration checks against 1.0 data.
+- 2.0 next features: native installers (NSIS/MSI/deb/AppImage) and auto-update; first-run migration prompt.
 - 2.0 app.rs has been split into `src/app/{events,menu,sidebar,terminal,dialogs,profile_form,settings,session,sftp,zmodem,theme}.rs`.
 
 
