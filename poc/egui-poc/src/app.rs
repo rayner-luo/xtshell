@@ -5,7 +5,8 @@ use std::sync::Arc;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use xtshell_core::events::{AuthFailedEvent, EventSink};
 use xtshell_core::profile::{
-    ProfileSessionView, ProfileStore, ProfilesTree, SaveProfileRequest, SharedProfiles,
+    PortForward, ProfileSessionView, ProfileStore, ProfilesTree, SaveProfileRequest,
+    SharedProfiles, Socks5Config, TerminalAppearance,
 };
 use xtshell_core::protocol::ssh::HostKeyPrompt;
 use xtshell_core::runtime::CoreRuntime;
@@ -208,7 +209,10 @@ struct SshForm {
     host: String,
     port: String,
     username: String,
+    auth_mode: String,
     password: String,
+    private_key: String,
+    passphrase: String,
 }
 
 impl Default for SshForm {
@@ -219,7 +223,10 @@ impl Default for SshForm {
             username: std::env::var("USER")
                 .or_else(|_| std::env::var("USERNAME"))
                 .unwrap_or_default(),
+            auth_mode: "password".to_string(),
             password: String::new(),
+            private_key: String::new(),
+            passphrase: String::new(),
         }
     }
 }
@@ -238,12 +245,14 @@ struct AuthRetry {
 struct ProfileForm {
     id: Option<String>,
     folder: Option<String>,
+    active_tab: String,
     name: String,
     protocol: String,
     host: String,
     port: String,
     username: String,
     password: String,
+    auth_mode: String,
     remember_password: bool,
     private_key: String,
     passphrase: String,
@@ -251,8 +260,87 @@ struct ProfileForm {
     shell_args: String,
     serial_port: String,
     baud_rate: String,
+    data_bits: String,
+    stop_bits: String,
+    parity: String,
+    serial_ports: Vec<(String, String)>,
+    serial_ports_loaded: bool,
+    encoding: String,
+    font_family: String,
+    font_size: String,
+    color_scheme: String,
+    forwards: Vec<ForwardForm>,
+    socks5_enabled: bool,
+    socks5_port: String,
     has_stored_password: bool,
     error: String,
+}
+
+#[derive(Clone)]
+struct ForwardForm {
+    local_addr: String,
+    local_port: String,
+    remote_addr: String,
+    remote_port: String,
+}
+
+impl ForwardForm {
+    fn from_forward(forward: &PortForward) -> Self {
+        Self {
+            local_addr: forward.local_addr.clone(),
+            local_port: if forward.local_port == 0 {
+                String::new()
+            } else {
+                forward.local_port.to_string()
+            },
+            remote_addr: forward.remote_addr.clone(),
+            remote_port: if forward.remote_port == 0 {
+                String::new()
+            } else {
+                forward.remote_port.to_string()
+            },
+        }
+    }
+}
+
+const FONT_OPTIONS: [(&str, &str); 6] = [
+    ("\"Cascadia Mono\", Consolas, monospace", "Cascadia Mono"),
+    ("Consolas, monospace", "Consolas"),
+    ("\"Courier New\", monospace", "Courier New"),
+    ("\"JetBrains Mono\", Consolas, monospace", "JetBrains Mono"),
+    ("\"Fira Code\", Consolas, monospace", "Fira Code"),
+    ("\"DejaVu Sans Mono\", monospace", "DejaVu Sans Mono"),
+];
+const ENCODING_OPTIONS: [(&str, &str); 5] = [
+    ("utf-8", "UTF-8"),
+    ("gbk", "GBK"),
+    ("gb18030", "GB18030"),
+    ("big5", "Big5"),
+    ("latin1", "Latin-1"),
+];
+const COLOR_SCHEME_OPTIONS: [(&str, &str); 4] = [
+    ("dark", "深色"),
+    ("light", "浅色"),
+    ("solarized-dark", "Solarized 深色"),
+    ("solarized-light", "Solarized 浅色"),
+];
+const BAUD_OPTIONS: [u32; 6] = [115200, 57600, 38400, 19200, 9600, 4800];
+const DATA_BITS_OPTIONS: [u8; 4] = [8, 7, 6, 5];
+const STOP_BITS_OPTIONS: [u8; 2] = [1, 2];
+const PARITY_OPTIONS: [(&str, &str, bool); 5] = [
+    ("None", "None", true),
+    ("Odd", "Odd", true),
+    ("Even", "Even", true),
+    ("Mark", "Mark（库暂不支持）", false),
+    ("Space", "Space（库暂不支持）", false),
+];
+
+fn option_label(options: &[(&str, &str)], value: &str) -> String {
+    options
+        .iter()
+        .find(|(key, _)| *key == value)
+        .map(|(_, label)| (*label).to_string())
+        .unwrap_or_else(|| value.to_string())
 }
 
 impl ProfileForm {
@@ -260,19 +348,33 @@ impl ProfileForm {
         Self {
             id: None,
             folder: None,
+            active_tab: "general".to_string(),
             name: String::new(),
             protocol: "ssh".to_string(),
             host: String::new(),
             port: "22".to_string(),
             username: String::new(),
             password: String::new(),
-            remember_password: true,
+            auth_mode: "password".to_string(),
+            remember_password: false,
             private_key: String::new(),
             passphrase: String::new(),
             shell: String::new(),
             shell_args: String::new(),
             serial_port: String::new(),
             baud_rate: "9600".to_string(),
+            data_bits: "8".to_string(),
+            stop_bits: "1".to_string(),
+            parity: "None".to_string(),
+            serial_ports: Vec::new(),
+            serial_ports_loaded: false,
+            encoding: "utf-8".to_string(),
+            font_family: FONT_OPTIONS[0].0.to_string(),
+            font_size: "13".to_string(),
+            color_scheme: "dark".to_string(),
+            forwards: Vec::new(),
+            socks5_enabled: false,
+            socks5_port: "1080".to_string(),
             has_stored_password: false,
             error: String::new(),
         }
@@ -284,9 +386,16 @@ impl ProfileForm {
             "telnet" => "23",
             _ => "",
         };
+        let appearance = profile.terminal_appearance.as_ref();
+        let encoding = profile
+            .encoding
+            .clone()
+            .or_else(|| appearance.and_then(|appearance| appearance.encoding.clone()))
+            .unwrap_or_else(|| "utf-8".to_string());
         Self {
             id: Some(profile.id.clone()),
             folder: profile.folder.clone(),
+            active_tab: "general".to_string(),
             name: profile.name.clone(),
             protocol: profile.protocol.clone(),
             host: profile.host.clone().unwrap_or_default(),
@@ -296,6 +405,11 @@ impl ProfileForm {
                 .unwrap_or_else(|| default_port.to_string()),
             username: profile.username.clone().unwrap_or_default(),
             password: String::new(),
+            auth_mode: if profile.private_key.is_some() {
+                "key".to_string()
+            } else {
+                "password".to_string()
+            },
             remember_password: profile.has_password || profile.has_passphrase,
             private_key: profile.private_key.clone().unwrap_or_default(),
             passphrase: String::new(),
@@ -306,16 +420,72 @@ impl ProfileForm {
                 .baud_rate
                 .map(|baud| baud.to_string())
                 .unwrap_or_else(|| "9600".to_string()),
+            data_bits: profile
+                .data_bits
+                .map(|bits| bits.to_string())
+                .unwrap_or_else(|| "8".to_string()),
+            stop_bits: profile
+                .stop_bits
+                .map(|bits| bits.to_string())
+                .unwrap_or_else(|| "1".to_string()),
+            parity: profile.parity.clone().unwrap_or_else(|| "None".to_string()),
+            serial_ports: Vec::new(),
+            serial_ports_loaded: false,
+            encoding,
+            font_family: appearance
+                .and_then(|appearance| appearance.font_family.clone())
+                .unwrap_or_else(|| FONT_OPTIONS[0].0.to_string()),
+            font_size: appearance
+                .and_then(|appearance| appearance.font_size)
+                .map(|size| size.to_string())
+                .unwrap_or_else(|| "13".to_string()),
+            color_scheme: appearance
+                .and_then(|appearance| appearance.color_scheme.clone())
+                .unwrap_or_else(|| "dark".to_string()),
+            forwards: profile
+                .forwards
+                .iter()
+                .map(ForwardForm::from_forward)
+                .collect(),
+            socks5_enabled: profile
+                .socks5
+                .as_ref()
+                .map(|socks5| socks5.enabled)
+                .unwrap_or(false),
+            socks5_port: profile
+                .socks5
+                .as_ref()
+                .map(|socks5| socks5.local_port.max(1).to_string())
+                .unwrap_or_else(|| "1080".to_string()),
             has_stored_password: profile.has_password,
             error: String::new(),
         }
     }
 
-    fn to_request(&self) -> Result<SaveProfileRequest, String> {
-        let name = self.name.trim().to_string();
-        if name.is_empty() {
-            return Err("名称不能为空".to_string());
+    fn refresh_serial_ports(&mut self) {
+        self.serial_ports_loaded = true;
+        match xtshell_core::protocol::serial::available_ports() {
+            Ok(ports) => {
+                self.serial_ports = ports
+                    .into_iter()
+                    .map(|port| (port.path, port.kind))
+                    .collect();
+                if !self.serial_ports.is_empty()
+                    && !self
+                        .serial_ports
+                        .iter()
+                        .any(|(path, _)| path == &self.serial_port)
+                {
+                    self.serial_port = self.serial_ports[0].0.clone();
+                }
+            }
+            Err(_) => {
+                self.serial_ports.clear();
+            }
         }
+    }
+
+    fn to_request(&self) -> Result<SaveProfileRequest, String> {
         let protocol = self.protocol.trim().to_string();
         let non_empty = |value: &str| {
             let trimmed = value.trim();
@@ -324,6 +494,25 @@ impl ProfileForm {
             } else {
                 Some(trimmed.to_string())
             }
+        };
+        let name = if self.name.trim().is_empty() {
+            match protocol.as_str() {
+                "ssh" | "telnet" => non_empty(&self.host)
+                    .ok_or_else(|| "会话名称或主机不能为空".to_string())?,
+                "serial" => non_empty(&self.serial_port)
+                    .ok_or_else(|| "会话名称或串口不能为空".to_string())?,
+                "local" => non_empty(&self.shell)
+                    .map(|shell| {
+                        std::path::Path::new(&shell)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                            .unwrap_or(shell)
+                    })
+                    .unwrap_or_else(|| "本地 Shell".to_string()),
+                _ => "会话".to_string(),
+            }
+        } else {
+            self.name.trim().to_string()
         };
         let mut req = SaveProfileRequest {
             id: self.id.clone(),
@@ -352,18 +541,29 @@ impl ProfileForm {
                 req.port = Some(port);
                 req.username = non_empty(&self.username);
                 if protocol == "ssh" {
-                    let private_key = non_empty(&self.private_key);
-                    req.auth_mode = Some(if private_key.is_some() {
-                        "key".to_string()
+                    let auth_mode = if self.auth_mode == "key" {
+                        "key"
                     } else {
-                        "password".to_string()
-                    });
-                    req.private_key = private_key;
-                    req.private_key_passphrase = non_empty(&self.passphrase);
+                        "password"
+                    }
+                    .to_string();
+                    if auth_mode == "key" {
+                        req.private_key = Some(
+                            non_empty(&self.private_key)
+                                .ok_or_else(|| "私钥路径不能为空".to_string())?,
+                        );
+                        req.private_key_passphrase = non_empty(&self.passphrase);
+                        req.password = None;
+                    } else {
+                        req.password = non_empty(&self.password);
+                        req.private_key = None;
+                        req.private_key_passphrase = None;
+                    }
+                    req.auth_mode = Some(auth_mode);
                 } else {
                     req.auth_mode = Some("password".to_string());
+                    req.password = non_empty(&self.password);
                 }
-                req.password = non_empty(&self.password);
                 req.remember_password = self.remember_password;
             }
             "serial" => {
@@ -379,13 +579,79 @@ impl ProfileForm {
                         .parse()
                         .map_err(|_| format!("波特率无效: {}", self.baud_rate))?
                 };
+                let data_bits: u8 = if self.data_bits.trim().is_empty() {
+                    8
+                } else {
+                    self.data_bits
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("数据位无效: {}", self.data_bits))?
+                };
+                let stop_bits: u8 = if self.stop_bits.trim().is_empty() {
+                    1
+                } else {
+                    self.stop_bits
+                        .trim()
+                        .parse()
+                        .map_err(|_| format!("停止位无效: {}", self.stop_bits))?
+                };
                 req.baud_rate = Some(baud);
+                req.data_bits = Some(data_bits);
+                req.stop_bits = Some(stop_bits);
+                req.parity = Some(
+                    non_empty(&self.parity).unwrap_or_else(|| "None".to_string()),
+                );
             }
             "local" => {
-                req.shell = non_empty(&self.shell);
-                req.shell_args = non_empty(&self.shell_args);
+                let shell = non_empty(&self.shell);
+                req.shell_args = shell.as_ref().and_then(|_| non_empty(&self.shell_args));
+                req.shell = shell;
             }
             other => return Err(format!("不支持的协议: {other}")),
+        }
+        let font_size = self
+            .font_size
+            .trim()
+            .parse::<u16>()
+            .unwrap_or(13)
+            .clamp(8, 32);
+        req.encoding = if self.encoding == "utf-8" {
+            None
+        } else {
+            Some(self.encoding.clone())
+        };
+        req.terminal_appearance = Some(TerminalAppearance {
+            font_family: Some(self.font_family.clone()),
+            font_size: Some(font_size),
+            encoding: Some(self.encoding.clone()),
+            color_scheme: Some(self.color_scheme.clone()),
+        });
+        if protocol == "ssh" {
+            req.forwards = self
+                .forwards
+                .iter()
+                .filter_map(|forward| {
+                    let local_port: u16 = forward.local_port.trim().parse().unwrap_or(0);
+                    if local_port == 0 {
+                        return None;
+                    }
+                    Some(PortForward {
+                        local_addr: forward.local_addr.trim().to_string(),
+                        local_port,
+                        remote_addr: forward.remote_addr.trim().to_string(),
+                        remote_port: forward.remote_port.trim().parse().unwrap_or(0),
+                    })
+                })
+                .collect();
+            let socks5_port: u16 = self.socks5_port.trim().parse().unwrap_or(0);
+            req.socks5 = if self.socks5_enabled && socks5_port > 0 {
+                Some(Socks5Config {
+                    enabled: true,
+                    local_port: socks5_port,
+                })
+            } else {
+                None
+            };
         }
         Ok(req)
     }
@@ -613,6 +879,10 @@ impl PocApp {
                 app.add_profile_tab(&cc.egui_ctx, profile_id, "档案会话".to_string());
             }
         }
+        // POC automation hook: open the new-session form for UI checks.
+        if std::env::var("POC_PROFILE_FORM").is_ok() {
+            app.profile_form = Some(ProfileForm::new());
+        }
         // POC automation hook: pre-connect one SSH tab when env vars are set.
         if let Ok(host) = std::env::var("POC_SSH_HOST") {
             let port = std::env::var("POC_SSH_PORT")
@@ -627,7 +897,10 @@ impl PocApp {
                     host,
                     port: port.to_string(),
                     username,
+                    auth_mode: "password".to_string(),
                     password,
+                    private_key: String::new(),
+                    passphrase: String::new(),
                 },
             );
         }
@@ -690,12 +963,24 @@ impl PocApp {
             return;
         }
         let title = format!("SSH {}@{}", username, host);
+        let (password, private_key, private_key_passphrase) = if form.auth_mode == "key" {
+            let key = form.private_key.trim().to_string();
+            if key.is_empty() {
+                self.status = "私钥路径不能为空".to_string();
+                return;
+            }
+            (None, Some(key), Some(form.passphrase.clone()))
+        } else {
+            (Some(form.password.clone()), None, None)
+        };
         let config = SessionConfig {
             protocol: "ssh".to_string(),
             host: Some(host),
             port: Some(port),
             username: Some(username),
-            password: Some(form.password),
+            password,
+            private_key,
+            private_key_passphrase,
             ..Default::default()
         };
         let session_id = self.rt.block_on(xtshell_core::connector::create_session(
@@ -1502,32 +1787,91 @@ impl eframe::App for PocApp {
         if let Some(mut form) = self.ssh_dialog.take() {
             let mut open = true;
             let mut connect = false;
+            let mut cancel = false;
             egui::Window::new("SSH 连接")
                 .collapsible(false)
                 .resizable(false)
                 .open(&mut open)
                 .show(&ctx, |ui| {
-                    egui::Grid::new("ssh-form").num_columns(2).show(ui, |ui| {
-                        ui.label("主机");
-                        ui.text_edit_singleline(&mut form.host);
-                        ui.end_row();
-                        ui.label("端口");
-                        ui.text_edit_singleline(&mut form.port);
-                        ui.end_row();
-                        ui.label("用户名");
-                        ui.text_edit_singleline(&mut form.username);
-                        ui.end_row();
-                        ui.label("密码");
-                        ui.add(egui::TextEdit::singleline(&mut form.password).password(true));
-                        ui.end_row();
+                    egui::Grid::new("ssh-form")
+                        .num_columns(2)
+                        .spacing([8.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("主机");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut form.host)
+                                    .hint_text("example.com"),
+                            );
+                            ui.end_row();
+                            ui.label("端口");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut form.port)
+                                    .desired_width(80.0),
+                            );
+                            ui.end_row();
+                            ui.label("用户名");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut form.username)
+                                    .hint_text("root"),
+                            );
+                            ui.end_row();
+                            ui.label("认证方式");
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .selectable_label(form.auth_mode == "password", "密码")
+                                    .clicked()
+                                {
+                                    form.auth_mode = "password".to_string();
+                                }
+                                if ui
+                                    .selectable_label(form.auth_mode == "key", "私钥")
+                                    .clicked()
+                                {
+                                    form.auth_mode = "key".to_string();
+                                }
+                            });
+                            ui.end_row();
+                            if form.auth_mode == "key" {
+                                ui.label("私钥路径");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut form.private_key)
+                                        .hint_text("C:\\Users\\you\\.ssh\\id_rsa"),
+                                );
+                                ui.end_row();
+                                ui.label("私钥口令");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut form.passphrase)
+                                        .password(true),
+                                );
+                                ui.end_row();
+                            } else {
+                                ui.label("密码");
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut form.password)
+                                        .password(true),
+                                );
+                                ui.end_row();
+                            }
+                        });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        if ui.button("取消").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new("连接")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
+                            .clicked()
+                        {
+                            connect = true;
+                        }
                     });
-                    if ui.button("连接").clicked() {
-                        connect = true;
-                    }
                 });
             if connect {
                 self.add_ssh_tab(&ctx, form);
-            } else if open {
+            } else if open && !cancel {
                 self.ssh_dialog = Some(form);
             }
         }
@@ -1612,9 +1956,9 @@ impl eframe::App for PocApp {
             let mut save = false;
             let mut cancel = false;
             let title = if form.id.is_some() {
-                "编辑档案"
+                "编辑会话"
             } else {
-                "新建档案"
+                "新建会话"
             };
             egui::Window::new(title)
                 .collapsible(false)
@@ -1622,87 +1966,479 @@ impl eframe::App for PocApp {
                 .open(&mut open)
                 .show(&ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label("名称");
-                        ui.text_edit_singleline(&mut form.name);
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("协议");
-                        for protocol in ["ssh", "telnet", "serial", "local"] {
-                            ui.selectable_value(
-                                &mut form.protocol,
-                                protocol.to_string(),
-                                protocol,
-                            );
-                        }
-                    });
-                    match form.protocol.as_str() {
-                        "ssh" | "telnet" => {
-                            ui.horizontal(|ui| {
-                                ui.label("主机");
-                                ui.text_edit_singleline(&mut form.host);
-                                ui.label("端口");
-                                ui.text_edit_singleline(&mut form.port);
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("用户名");
-                                ui.text_edit_singleline(&mut form.username);
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("密码");
-                                ui.add(
-                                    egui::TextEdit::singleline(&mut form.password)
-                                        .password(true),
-                                );
-                            });
-                            ui.horizontal(|ui| {
-                                ui.checkbox(&mut form.remember_password, "记住密码");
-                                if form.has_stored_password {
-                                    ui.label("留空可保留已存密码");
+                        for (key, label, enabled) in [
+                            ("general", "常规", true),
+                            ("terminal", "终端", true),
+                            ("forward", "转发", form.protocol == "ssh"),
+                        ] {
+                            ui.add_enabled_ui(enabled, |ui| {
+                                if ui.selectable_label(form.active_tab == key, label).clicked() {
+                                    form.active_tab = key.to_string();
                                 }
                             });
-                            if form.protocol == "ssh" {
-                                ui.horizontal(|ui| {
-                                    ui.label("私钥路径");
-                                    ui.text_edit_singleline(&mut form.private_key);
-                                });
-                                ui.horizontal(|ui| {
-                                    ui.label("私钥口令");
+                        }
+                    });
+                    ui.separator();
+                    match form.active_tab.as_str() {
+                        "terminal" => {
+                            egui::Grid::new("profile-terminal-grid")
+                                .num_columns(2)
+                                .spacing([8.0, 6.0])
+                                .show(ui, |ui| {
+                                    ui.label("编码");
+                                    egui::ComboBox::from_id_salt("profile-encoding")
+                                        .selected_text(option_label(
+                                            ENCODING_OPTIONS.as_slice(),
+                                            &form.encoding,
+                                        ))
+                                        .width(140.0)
+                                        .show_ui(ui, |ui| {
+                                            for (value, label) in ENCODING_OPTIONS {
+                                                ui.selectable_value(
+                                                    &mut form.encoding,
+                                                    value.to_string(),
+                                                    label,
+                                                );
+                                            }
+                                        });
+                                    ui.end_row();
+                                    ui.label("字体");
+                                    egui::ComboBox::from_id_salt("profile-font")
+                                        .selected_text(option_label(
+                                            FONT_OPTIONS.as_slice(),
+                                            &form.font_family,
+                                        ))
+                                        .width(280.0)
+                                        .show_ui(ui, |ui| {
+                                            for (value, label) in FONT_OPTIONS {
+                                                ui.selectable_value(
+                                                    &mut form.font_family,
+                                                    value.to_string(),
+                                                    label,
+                                                );
+                                            }
+                                        });
+                                    ui.end_row();
+                                    ui.label("字号");
                                     ui.add(
-                                        egui::TextEdit::singleline(&mut form.passphrase)
-                                            .password(true),
+                                        egui::TextEdit::singleline(&mut form.font_size)
+                                            .desired_width(80.0),
                                     );
+                                    ui.end_row();
+                                    ui.label("配色");
+                                    egui::ComboBox::from_id_salt("profile-color")
+                                        .selected_text(option_label(
+                                            COLOR_SCHEME_OPTIONS.as_slice(),
+                                            &form.color_scheme,
+                                        ))
+                                        .width(170.0)
+                                        .show_ui(ui, |ui| {
+                                            for (value, label) in COLOR_SCHEME_OPTIONS {
+                                                ui.selectable_value(
+                                                    &mut form.color_scheme,
+                                                    value.to_string(),
+                                                    label,
+                                                );
+                                            }
+                                        });
+                                    ui.end_row();
                                 });
+                            ui.label("以上设置仅对本会话生效，未修改时沿用全局设置。");
+                        }
+                        "forward" if form.protocol == "ssh" => {
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut form.socks5_enabled, "SOCKS5 代理");
+                                ui.label("127.0.0.1");
+                                ui.label(":");
+                                ui.add_enabled(
+                                    form.socks5_enabled,
+                                    egui::TextEdit::singleline(&mut form.socks5_port)
+                                        .desired_width(70.0),
+                                );
+                            });
+                            ui.separator();
+                            ui.horizontal(|ui| {
+                                ui.strong("本地端口转发");
+                                if ui.button("+ 添加").clicked() {
+                                    form.forwards.push(ForwardForm {
+                                        local_addr: String::new(),
+                                        local_port: String::new(),
+                                        remote_addr: String::new(),
+                                        remote_port: String::new(),
+                                    });
+                                }
+                            });
+                            if form.forwards.is_empty() {
+                                ui.label(
+                                    "暂无转发规则。添加后连接时会在本地监听，并经本会话转发到远端。",
+                                );
+                            } else {
+                                let mut remove: Option<usize> = None;
+                                egui::Grid::new("profile-forward-grid")
+                                    .num_columns(5)
+                                    .spacing([6.0, 4.0])
+                                    .show(ui, |ui| {
+                                        ui.label("本地地址");
+                                        ui.label("本地端口");
+                                        ui.label("远端地址");
+                                        ui.label("远端端口");
+                                        ui.label("");
+                                        ui.end_row();
+                                        for (index, forward) in form.forwards.iter_mut().enumerate() {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut forward.local_addr)
+                                                    .hint_text("127.0.0.1")
+                                                    .desired_width(100.0),
+                                            );
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut forward.local_port)
+                                                    .desired_width(55.0),
+                                            );
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut forward.remote_addr)
+                                                    .hint_text("127.0.0.1")
+                                                    .desired_width(100.0),
+                                            );
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut forward.remote_port)
+                                                    .desired_width(55.0),
+                                            );
+                                            if ui
+                                                .button("✕")
+                                                .on_hover_text("删除")
+                                                .clicked()
+                                            {
+                                                remove = Some(index);
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
+                                if let Some(index) = remove {
+                                    form.forwards.remove(index);
+                                }
                             }
+                            ui.label(
+                                "例：本地 127.0.0.1:8080 → 远端 127.0.0.1:80，本机访问 127.0.0.1:8080 即等价于在服务器上访问 80 端口。",
+                            );
                         }
-                        "serial" => {
-                            ui.horizontal(|ui| {
-                                ui.label("串口");
-                                ui.text_edit_singleline(&mut form.serial_port);
-                                ui.label("波特率");
-                                ui.text_edit_singleline(&mut form.baud_rate);
-                            });
+                        _ => {
+                            egui::Grid::new("profile-general-grid")
+                                .num_columns(2)
+                                .spacing([8.0, 6.0])
+                                .show(ui, |ui| {
+                                    ui.label("协议");
+                                    egui::ComboBox::from_id_salt("profile-protocol")
+                                        .selected_text(match form.protocol.as_str() {
+                                            "ssh" => "SSH",
+                                            "telnet" => "Telnet",
+                                            "serial" => "Serial",
+                                            "local" => "Local",
+                                            other => other,
+                                        })
+                                        .width(160.0)
+                                        .show_ui(ui, |ui| {
+                                            for (value, label) in [
+                                                ("ssh", "SSH"),
+                                                ("telnet", "Telnet"),
+                                                ("serial", "Serial"),
+                                                ("local", "Local"),
+                                            ] {
+                                                ui.selectable_value(
+                                                    &mut form.protocol,
+                                                    value.to_string(),
+                                                    label,
+                                                );
+                                            }
+                                        });
+                                    ui.end_row();
+                                    match form.protocol.as_str() {
+                                        "ssh" | "telnet" => {
+                                            ui.label("主机");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut form.host)
+                                                    .hint_text("example.com"),
+                                            );
+                                            ui.end_row();
+                                            ui.label("端口");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut form.port)
+                                                    .desired_width(80.0),
+                                            );
+                                            ui.end_row();
+                                            if form.protocol == "telnet" {
+                                                ui.label("账号");
+                                                ui.add(
+                                                    egui::TextEdit::singleline(&mut form.username)
+                                                        .hint_text("root"),
+                                                );
+                                                ui.end_row();
+                                                ui.label("密码");
+                                                ui.add(
+                                                    egui::TextEdit::singleline(
+                                                        &mut form.password,
+                                                    )
+                                                    .password(true),
+                                                );
+                                                ui.end_row();
+                                            } else {
+                                                ui.label("用户名");
+                                                ui.add(
+                                                    egui::TextEdit::singleline(&mut form.username)
+                                                        .hint_text("root"),
+                                                );
+                                                ui.end_row();
+                                                ui.label("认证方式");
+                                                ui.horizontal(|ui| {
+                                                    if ui
+                                                        .selectable_label(
+                                                            form.auth_mode == "password",
+                                                            "密码",
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        form.auth_mode =
+                                                            "password".to_string();
+                                                    }
+                                                    if ui
+                                                        .selectable_label(
+                                                            form.auth_mode == "key",
+                                                            "私钥",
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        form.auth_mode = "key".to_string();
+                                                    }
+                                                });
+                                                ui.end_row();
+                                                if form.auth_mode == "key" {
+                                                    ui.label("私钥路径");
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut form.private_key,
+                                                        )
+                                                        .hint_text(
+                                                            "C:\\Users\\you\\.ssh\\id_rsa",
+                                                        ),
+                                                    );
+                                                    ui.end_row();
+                                                    ui.label("私钥口令");
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut form.passphrase,
+                                                        )
+                                                        .password(true),
+                                                    );
+                                                    ui.end_row();
+                                                } else {
+                                                    ui.label("密码");
+                                                    ui.add(
+                                                        egui::TextEdit::singleline(
+                                                            &mut form.password,
+                                                        )
+                                                        .password(true),
+                                                    );
+                                                    ui.end_row();
+                                                }
+                                            }
+                                        }
+                                        "serial" => {
+                                            if !form.serial_ports_loaded {
+                                                form.refresh_serial_ports();
+                                            }
+                                            ui.label("串口");
+                                            ui.horizontal(|ui| {
+                                                let ports = form.serial_ports.clone();
+                                                let selected = if form.serial_port.is_empty() {
+                                                    "未检测到串口".to_string()
+                                                } else if let Some((_, kind)) = ports
+                                                    .iter()
+                                                    .find(|(path, _)| path == &form.serial_port)
+                                                {
+                                                    format!("{}（{}）", form.serial_port, kind)
+                                                } else {
+                                                    form.serial_port.clone()
+                                                };
+                                                egui::ComboBox::from_id_salt(
+                                                    "profile-serial-port",
+                                                )
+                                                .selected_text(selected)
+                                                .width(220.0)
+                                                .show_ui(ui, |ui| {
+                                                    if ports.is_empty() {
+                                                        ui.label("未检测到串口");
+                                                    }
+                                                    for (path, kind) in &ports {
+                                                        ui.selectable_value(
+                                                            &mut form.serial_port,
+                                                            path.clone(),
+                                                            format!("{path}（{kind}）"),
+                                                        );
+                                                    }
+                                                });
+                                                if ui
+                                                    .small_button("⟳")
+                                                    .on_hover_text("重新查询串口")
+                                                    .clicked()
+                                                {
+                                                    form.serial_ports_loaded = false;
+                                                }
+                                            });
+                                            ui.end_row();
+                                            ui.label("波特率");
+                                            let baud = form
+                                                .baud_rate
+                                                .trim()
+                                                .parse::<u32>()
+                                                .unwrap_or(9600);
+                                            egui::ComboBox::from_id_salt("profile-baud")
+                                                .selected_text(baud.to_string())
+                                                .width(120.0)
+                                                .show_ui(ui, |ui| {
+                                                    for value in BAUD_OPTIONS {
+                                                        ui.selectable_value(
+                                                            &mut form.baud_rate,
+                                                            value.to_string(),
+                                                            value.to_string(),
+                                                        );
+                                                    }
+                                                    if !BAUD_OPTIONS.contains(&baud) {
+                                                        ui.selectable_value(
+                                                            &mut form.baud_rate,
+                                                            baud.to_string(),
+                                                            baud.to_string(),
+                                                        );
+                                                    }
+                                                });
+                                            ui.end_row();
+                                            ui.label("数据位");
+                                            let data_bits = form
+                                                .data_bits
+                                                .trim()
+                                                .parse::<u8>()
+                                                .unwrap_or(8);
+                                            egui::ComboBox::from_id_salt("profile-data-bits")
+                                                .selected_text(data_bits.to_string())
+                                                .width(100.0)
+                                                .show_ui(ui, |ui| {
+                                                    for value in DATA_BITS_OPTIONS {
+                                                        ui.selectable_value(
+                                                            &mut form.data_bits,
+                                                            value.to_string(),
+                                                            value.to_string(),
+                                                        );
+                                                    }
+                                                });
+                                            ui.end_row();
+                                            ui.label("停止位");
+                                            let stop_bits = form
+                                                .stop_bits
+                                                .trim()
+                                                .parse::<u8>()
+                                                .unwrap_or(1);
+                                            egui::ComboBox::from_id_salt("profile-stop-bits")
+                                                .selected_text(stop_bits.to_string())
+                                                .width(100.0)
+                                                .show_ui(ui, |ui| {
+                                                    for value in STOP_BITS_OPTIONS {
+                                                        ui.selectable_value(
+                                                            &mut form.stop_bits,
+                                                            value.to_string(),
+                                                            value.to_string(),
+                                                        );
+                                                    }
+                                                });
+                                            ui.end_row();
+                                            ui.label("校验位");
+                                            egui::ComboBox::from_id_salt("profile-parity")
+                                                .selected_text(form.parity.clone())
+                                                .width(180.0)
+                                                .show_ui(ui, |ui| {
+                                                    for (value, label, enabled) in PARITY_OPTIONS
+                                                    {
+                                                        ui.add_enabled_ui(enabled, |ui| {
+                                                            if ui
+                                                                .selectable_label(
+                                                                    form.parity == value,
+                                                                    label,
+                                                                )
+                                                                .clicked()
+                                                            {
+                                                                form.parity =
+                                                                    value.to_string();
+                                                            }
+                                                        });
+                                                    }
+                                                });
+                                            ui.end_row();
+                                        }
+                                        "local" => {
+                                            ui.label("Shell");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut form.shell)
+                                                    .hint_text(
+                                                        "留空使用系统默认（cmd.exe / $SHELL）",
+                                                    ),
+                                            );
+                                            ui.end_row();
+                                            ui.label("参数");
+                                            let args_enabled =
+                                                !form.shell.trim().is_empty();
+                                            ui.add_enabled(
+                                                args_enabled,
+                                                egui::TextEdit::singleline(
+                                                    &mut form.shell_args,
+                                                )
+                                                .hint_text("如 -NoLogo"),
+                                            );
+                                            ui.end_row();
+                                        }
+                                        _ => {}
+                                    }
+                                    let name_placeholder = if form.protocol == "local" {
+                                        "自动使用 Shell 名".to_string()
+                                    } else if form.protocol == "serial" {
+                                        "自动使用串口名".to_string()
+                                    } else if form.host.trim().is_empty() {
+                                        "自动使用主机名".to_string()
+                                    } else {
+                                        form.host.trim().to_string()
+                                    };
+                                    ui.label("会话名称");
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut form.name)
+                                            .hint_text(name_placeholder),
+                                    );
+                                    ui.end_row();
+                                    if form.protocol == "ssh" || form.protocol == "telnet" {
+                                        let remember_label =
+                                            if form.id.is_some() && form.has_stored_password {
+                                                "已记住密码（留空密码框则保留原密码）"
+                                            } else {
+                                                "加密保存密码/私钥口令（默认不记住）"
+                                            };
+                                        ui.label("记住密码");
+                                        ui.checkbox(&mut form.remember_password, remember_label);
+                                        ui.end_row();
+                                    }
+                                });
                         }
-                        "local" => {
-                            ui.horizontal(|ui| {
-                                ui.label("Shell 路径（留空系统默认）");
-                                ui.text_edit_singleline(&mut form.shell);
-                            });
-                            ui.horizontal(|ui| {
-                                ui.label("启动参数");
-                                ui.text_edit_singleline(&mut form.shell_args);
-                            });
-                        }
-                        _ => {}
                     }
                     if !form.error.is_empty() {
                         ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &form.error);
                     }
+                    ui.separator();
                     ui.horizontal(|ui| {
-                        if ui.button("保存").clicked() {
-                            save = true;
-                        }
                         if ui.button("取消").clicked() {
                             cancel = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new("保存")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
+                            .clicked()
+                        {
+                            save = true;
                         }
                     });
                 });
