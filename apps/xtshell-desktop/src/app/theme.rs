@@ -1,0 +1,212 @@
+use super::*;
+
+pub(super) fn app_data_dir() -> PathBuf {
+    if let Ok(dir) = std::env::var("XTSHELL_DATA_DIR") {
+        if !dir.trim().is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    let base = if cfg!(target_os = "windows") {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Application Support"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share")))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("com.rayner.xtshell")
+}
+
+pub(super) fn install_fonts(ctx: &egui::Context) -> HashSet<String> {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut loaded = HashSet::new();
+    let mut cjk_key: Option<String> = None;
+
+    let mut cjk_candidates: Vec<String> = Vec::new();
+    if let Ok(path) = std::env::var("XTSHELL_CJK_FONT") {
+        cjk_candidates.push(path);
+    }
+    #[cfg(windows)]
+    cjk_candidates.push(r"C:\Windows\Fonts\simhei.ttf".to_string());
+    #[cfg(not(windows))]
+    cjk_candidates.push("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf".to_string());
+    for path in cjk_candidates {
+        if !std::path::Path::new(&path).is_file() {
+            continue;
+        }
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let key = "cjk-fallback".to_string();
+                fonts
+                    .font_data
+                    .insert(key.clone(), Arc::new(egui::FontData::from_owned(bytes)));
+                cjk_key = Some(key);
+                log::info!("已加载 CJK 字体: {path}");
+                break;
+            }
+            Err(err) => log::warn!("读取 CJK 字体失败 {path}: {err}"),
+        }
+    }
+
+    for (value, label) in FONT_OPTIONS {
+        for path in font_file_candidates(label) {
+            if !std::path::Path::new(&path).is_file() {
+                continue;
+            }
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let key = format!("terminal-font-{value}");
+                    fonts
+                        .font_data
+                        .insert(key.clone(), Arc::new(egui::FontData::from_owned(bytes)));
+                    let mut family_fonts = vec![key];
+                    if let Some(cjk) = &cjk_key {
+                        family_fonts.push(cjk.clone());
+                    }
+                    fonts
+                        .families
+                        .insert(egui::FontFamily::Name(Arc::from(value)), family_fonts);
+                    loaded.insert(value.to_string());
+                    log::info!("已加载终端字体 {value}: {path}");
+                    break;
+                }
+                Err(err) => log::warn!("读取终端字体失败 {path}: {err}"),
+            }
+        }
+    }
+
+    if let Some(cjk) = &cjk_key {
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .push(cjk.clone());
+        }
+    } else {
+        log::warn!("未找到 CJK 字体，中文可能无法显示");
+    }
+    ctx.set_fonts(fonts);
+    loaded
+}
+
+fn font_file_candidates(label: &str) -> Vec<String> {
+    match label {
+        "Cascadia Mono" => vec![
+            r"C:\Windows\Fonts\CascadiaMono.ttf".to_string(),
+            r"C:\Windows\Fonts\CascadiaCode.ttf".to_string(),
+            "/usr/share/fonts/truetype/cascadia-code/CascadiaMono.ttf".to_string(),
+        ],
+        "Consolas" => vec![r"C:\Windows\Fonts\consola.ttf".to_string()],
+        "Courier New" => vec![r"C:\Windows\Fonts\cour.ttf".to_string()],
+        "JetBrains Mono" => vec![
+            "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf".to_string(),
+            r"C:\Windows\Fonts\JetBrainsMono-Regular.ttf".to_string(),
+        ],
+        "Fira Code" => vec![
+            "/usr/share/fonts/truetype/firacode/FiraCode-Regular.ttf".to_string(),
+            r"C:\Windows\Fonts\FiraCode-Regular.ttf".to_string(),
+        ],
+        "DejaVu Sans Mono" => vec![
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf".to_string(),
+            r"C:\Windows\Fonts\DejaVuSansMono.ttf".to_string(),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+pub(super) fn decoder_for_encoding(encoding: &str) -> Option<encoding_rs::Decoder> {
+    if encoding == "utf-8" {
+        return None;
+    }
+    let encoding = encoding_rs::Encoding::for_label(encoding.as_bytes())
+        .unwrap_or(encoding_rs::UTF_8);
+    Some(encoding.new_decoder_without_bom_handling())
+}
+
+pub(super) fn terminal_font_family(value: &str, loaded: &HashSet<String>) -> egui::FontFamily {
+    if loaded.contains(value) {
+        egui::FontFamily::Name(Arc::from(value))
+    } else {
+        egui::FontFamily::Monospace
+    }
+}
+
+pub(super) fn terminal_theme_for(scheme: &str) -> TerminalTheme {
+    TerminalTheme::new(Box::new(terminal_palette(scheme)))
+}
+
+fn terminal_palette(scheme: &str) -> ColorPalette {
+    let mut palette = ColorPalette::default();
+    match scheme {
+        "light" => {
+            palette.background = "#ffffff".into();
+            palette.foreground = "#2e3436".into();
+            palette.black = "#000000".into();
+            palette.red = "#cc0000".into();
+            palette.green = "#4e9a06".into();
+            palette.yellow = "#c4a000".into();
+            palette.blue = "#3465a4".into();
+            palette.magenta = "#75507b".into();
+            palette.cyan = "#06989a".into();
+            palette.white = "#d3d7cf".into();
+            palette.bright_black = "#555753".into();
+            palette.bright_red = "#ef2929".into();
+            palette.bright_green = "#8ae234".into();
+            palette.bright_yellow = "#fce94f".into();
+            palette.bright_blue = "#729fcf".into();
+            palette.bright_magenta = "#ad7fa8".into();
+            palette.bright_cyan = "#34e2e2".into();
+            palette.bright_white = "#eeeeec".into();
+            palette.bright_foreground = None;
+            palette.dim_foreground = "#555753".into();
+        }
+        "solarized-dark" => {
+            palette.background = "#002b36".into();
+            palette.foreground = "#839496".into();
+            palette.black = "#073642".into();
+            palette.red = "#dc322f".into();
+            palette.green = "#859900".into();
+            palette.yellow = "#b58900".into();
+            palette.blue = "#268bd2".into();
+            palette.magenta = "#d33682".into();
+            palette.cyan = "#2aa198".into();
+            palette.white = "#eee8d5".into();
+            palette.bright_black = "#002b36".into();
+            palette.bright_red = "#cb4b16".into();
+            palette.bright_green = "#586e75".into();
+            palette.bright_yellow = "#657b83".into();
+            palette.bright_blue = "#839496".into();
+            palette.bright_magenta = "#6c71c4".into();
+            palette.bright_cyan = "#93a1a1".into();
+            palette.bright_white = "#fdf6e3".into();
+            palette.bright_foreground = Some("#fdf6e3".into());
+            palette.dim_foreground = "#586e75".into();
+        }
+        "solarized-light" => {
+            palette.background = "#fdf6e3".into();
+            palette.foreground = "#657b83".into();
+            palette.black = "#073642".into();
+            palette.red = "#dc322f".into();
+            palette.green = "#859900".into();
+            palette.yellow = "#b58900".into();
+            palette.blue = "#268bd2".into();
+            palette.magenta = "#d33682".into();
+            palette.cyan = "#2aa198".into();
+            palette.white = "#eee8d5".into();
+            palette.bright_black = "#002b36".into();
+            palette.bright_red = "#cb4b16".into();
+            palette.bright_green = "#586e75".into();
+            palette.bright_yellow = "#657b83".into();
+            palette.bright_blue = "#839496".into();
+            palette.bright_magenta = "#6c71c4".into();
+            palette.bright_cyan = "#93a1a1".into();
+            palette.bright_white = "#eee8d5".into();
+            palette.bright_foreground = Some("#002b36".into());
+            palette.dim_foreground = "#93a1a1".into();
+        }
+        _ => {}
+    }
+    palette
+}

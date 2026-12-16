@@ -1,0 +1,85 @@
+use super::*;
+use super::theme::{terminal_font_family, terminal_theme_for};
+
+impl XtShellApp {
+    pub(super) fn show_terminal_area(&mut self, ui: &mut egui::Ui, req_tx: &UnboundedSender<UiRequest>) {
+        let defaults_font = self.defaults.font_family.clone();
+        let defaults_font_size = self.defaults.font_size;
+        let defaults_color_scheme = self.defaults.color_scheme.clone();
+        let loaded_terminal_fonts = self.loaded_terminal_fonts.clone();
+        let mut select_tab: Option<usize> = None;
+        let mut close_tab: Option<usize> = None;
+        let mut focus_terminal = self.focus_terminal;
+        self.focus_terminal = false;
+        egui::CentralPanel::default().show(ui, |ui| {
+            if self.tabs.is_empty() {
+                ui.centered_and_justified(|ui| {
+                    ui.label("⌨\n新建会话 (Ctrl+N)");
+                });
+                return;
+            }
+            ui.horizontal(|ui| {
+                for (index, tab) in self.tabs.iter().enumerate() {
+                    let (state_icon, state_color) = if tab.closed {
+                        ("✗", egui::Color32::from_rgb(220, 90, 90))
+                    } else if tab.connected {
+                        ("✓", egui::Color32::from_rgb(80, 170, 100))
+                    } else {
+                        ("◌", ui.visuals().weak_text_color())
+                    };
+                    ui.colored_label(state_color, state_icon);
+                    if ui.selectable_label(self.active == index, &tab.title).clicked() {
+                        select_tab = Some(index);
+                    }
+                    if ui.small_button("✕").on_hover_text("关闭").clicked() {
+                        close_tab = Some(index);
+                    }
+                    ui.separator();
+                }
+            });
+            ui.separator();
+            let active = self.active.min(self.tabs.len() - 1);
+            if let Some(tab) = self.tabs.get_mut(active) {
+                let family_value = tab.font_family.as_deref().unwrap_or(&defaults_font);
+                let family = terminal_font_family(family_value, &loaded_terminal_fonts);
+                let font_size = tab.font_size.unwrap_or(defaults_font_size);
+                let font = TerminalFont::new(FontSettings {
+                    font_type: egui::FontId::new(font_size as f32, family),
+                });
+                let scheme = tab
+                    .color_scheme
+                    .as_deref()
+                    .unwrap_or(&defaults_color_scheme);
+                let theme = terminal_theme_for(scheme);
+                let terminal = TerminalView::new(ui, &mut tab.backend)
+                    .set_focus(false)
+                    .set_font(font)
+                    .set_theme(theme);
+                let response = ui.add(terminal);
+                if response.clicked() || focus_terminal {
+                    response.request_focus();
+                    focus_terminal = false;
+                }
+                tab.resize_if_needed(req_tx);
+            }
+        });
+        if let Some(index) = select_tab {
+            self.active = index;
+            self.focus_terminal = true;
+        }
+        if let Some(index) = close_tab {
+            self.close_tab(index);
+        }
+
+        egui::Panel::bottom("poc-status").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if let Some(tab) = self.tabs.get(self.active) {
+                    let (cols, rows) = tab.backend.size();
+                    ui.label(format!("{}x{} | {} 个标签", cols, rows, self.tabs.len()));
+                } else {
+                    ui.label("无活动标签");
+                }
+            });
+        });
+    }
+}

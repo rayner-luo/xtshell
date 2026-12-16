@@ -1,0 +1,504 @@
+use super::*;
+
+impl XtShellApp {
+    pub(super) fn open_sftp(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            self.status = "没有活动会话".to_string();
+            return;
+        };
+        let session_id = tab.session_id.clone();
+        let path = "/".to_string();
+        self.sftp = Some(SftpPanel::new(session_id.clone(), path.clone()));
+        self.spawn_sftp_job(SftpJob::Connect { session_id, path });
+    }
+    pub(super) fn spawn_sftp_job(&self, job: SftpJob) {
+        let sftp = self.core.sftp.clone();
+        let events = self.core.events.clone();
+        let tx = self.event_tx.clone();
+        let ctx = self.ctx.clone();
+        self.rt.spawn(async move {
+            match job {
+                SftpJob::Connect { session_id, path } => {
+                    let result =
+                        xtshell_core::sftp::connect(&sftp, &session_id, Some(path.clone())).await;
+                    let event = match result {
+                        Ok((path, entries)) => CoreEvent::SftpEntries {
+                            session_id,
+                            path,
+                            entries,
+                            error: None,
+                        },
+                        Err(err) => CoreEvent::SftpEntries {
+                            session_id,
+                            path,
+                            entries: Vec::new(),
+                            error: Some(err.to_string()),
+                        },
+                    };
+                    let _ = tx.send(event);
+                }
+                SftpJob::List { session_id, path } => {
+                    let result = xtshell_core::sftp::list(&sftp, &session_id, &path).await;
+                    let event = match result {
+                        Ok(entries) => CoreEvent::SftpEntries {
+                            session_id,
+                            path,
+                            entries,
+                            error: None,
+                        },
+                        Err(err) => CoreEvent::SftpEntries {
+                            session_id,
+                            path,
+                            entries: Vec::new(),
+                            error: Some(err.to_string()),
+                        },
+                    };
+                    let _ = tx.send(event);
+                }
+                SftpJob::Mkdir { session_id, dir, refresh_path } => {
+                    match xtshell_core::sftp::mkdir(&sftp, &session_id, &dir).await {
+                        Ok(()) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id: session_id.clone(),
+                                message: format!("已创建目录 {dir}"),
+                            });
+                            if !refresh_path.is_empty() {
+                                match xtshell_core::sftp::list(&sftp, &session_id, &refresh_path).await {
+                                    Ok(entries) => {
+                                        let _ = tx.send(CoreEvent::SftpEntries {
+                                            session_id,
+                                            path: refresh_path,
+                                            entries,
+                                            error: None,
+                                        });
+                                    }
+                                    Err(err) => {
+                                        let _ = tx.send(CoreEvent::SftpNotice {
+                                            session_id,
+                                            message: format!("刷新失败: {err}"),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("新建目录失败: {err}"),
+                            });
+                        }
+                    }
+                }
+                SftpJob::Rename { session_id, old, new, refresh_path } => {
+                    match xtshell_core::sftp::rename(&sftp, &session_id, &old, &new).await {
+                        Ok(()) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id: session_id.clone(),
+                                message: format!("已重命名 {old} -> {new}"),
+                            });
+                            if !refresh_path.is_empty() {
+                                match xtshell_core::sftp::list(&sftp, &session_id, &refresh_path).await {
+                                    Ok(entries) => {
+                                        let _ = tx.send(CoreEvent::SftpEntries {
+                                            session_id,
+                                            path: refresh_path,
+                                            entries,
+                                            error: None,
+                                        });
+                                    }
+                                    Err(err) => {
+                                        let _ = tx.send(CoreEvent::SftpNotice {
+                                            session_id,
+                                            message: format!("刷新失败: {err}"),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("重命名失败: {err}"),
+                            });
+                        }
+                    }
+                }
+                SftpJob::Remove { session_id, remote, is_dir, refresh_path } => {
+                    match xtshell_core::sftp::remove(&sftp, &session_id, &remote, is_dir).await {
+                        Ok(()) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id: session_id.clone(),
+                                message: format!("已删除 {remote}"),
+                            });
+                            if !refresh_path.is_empty() {
+                                match xtshell_core::sftp::list(&sftp, &session_id, &refresh_path).await {
+                                    Ok(entries) => {
+                                        let _ = tx.send(CoreEvent::SftpEntries {
+                                            session_id,
+                                            path: refresh_path,
+                                            entries,
+                                            error: None,
+                                        });
+                                    }
+                                    Err(err) => {
+                                        let _ = tx.send(CoreEvent::SftpNotice {
+                                            session_id,
+                                            message: format!("刷新失败: {err}"),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("删除失败: {err}"),
+                            });
+                        }
+                    }
+                }
+                SftpJob::Upload { session_id, remote_dir, local, overwrite } => {
+                    let policy = if overwrite { "overwrite" } else { "skip" };
+                    let result = xtshell_core::sftp::upload(
+                        &*events,
+                        &sftp,
+                        &session_id,
+                        &remote_dir,
+                        &[local.clone()],
+                        policy,
+                    )
+                    .await;
+                    match result {
+                        Ok((done, skipped)) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id: session_id.clone(),
+                                message: format!("上传完成: done={done} skipped={skipped}"),
+                            });
+                            match xtshell_core::sftp::list(&sftp, &session_id, &remote_dir).await {
+                                Ok(entries) => {
+                                    let _ = tx.send(CoreEvent::SftpEntries {
+                                        session_id,
+                                        path: remote_dir,
+                                        entries,
+                                        error: None,
+                                    });
+                                }
+                                Err(err) => {
+                                    let _ = tx.send(CoreEvent::SftpNotice {
+                                        session_id,
+                                        message: format!("刷新失败: {err}"),
+                                    });
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("上传失败: {err}"),
+                            });
+                        }
+                    }
+                }
+                SftpJob::Download { session_id, remote, local } => {
+                    match xtshell_core::sftp::download(
+                        &*events,
+                        &sftp,
+                        &session_id,
+                        &remote,
+                        &local,
+                    )
+                    .await
+                    {
+                        Ok(n) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("下载完成: {n} 字节 -> {local}"),
+                            });
+                        }
+                        Err(err) => {
+                            let _ = tx.send(CoreEvent::SftpNotice {
+                                session_id,
+                                message: format!("下载失败: {err}"),
+                            });
+                        }
+                    }
+                }
+                SftpJob::Disconnect { session_id } => {
+                    xtshell_core::sftp::disconnect(&sftp, &session_id).await;
+                }
+            }
+            ctx.request_repaint();
+        });
+    }
+    pub(super) fn handle_sftp_action(&mut self, action: SftpAction) {
+        if let SftpAction::Close = &action {
+            if let Some(panel) = self.sftp.take() {
+                self.spawn_sftp_job(SftpJob::Disconnect {
+                    session_id: panel.session_id,
+                });
+            }
+            return;
+        }
+        let Some(panel) = self.sftp.as_mut() else {
+            return;
+        };
+        let session_id = panel.session_id.clone();
+        let current_path = panel.path.trim().to_string();
+        let current_path = if current_path.is_empty() {
+            "/".to_string()
+        } else {
+            current_path
+        };
+        let job = match action {
+            SftpAction::Close => None,
+            SftpAction::Up => {
+                let path = parent_remote_path(&current_path);
+                panel.path = path.clone();
+                panel.status = "加载中…".to_string();
+                Some(SftpJob::List {
+                    session_id,
+                    path,
+                })
+            }
+            SftpAction::OpenDir(path) => {
+                panel.path = path.clone();
+                panel.status = "加载中…".to_string();
+                Some(SftpJob::List {
+                    session_id,
+                    path,
+                })
+            }
+            SftpAction::Mkdir(name) => {
+                let name = name.trim().to_string();
+                if name.is_empty() {
+                    panel.status = "目录名不能为空".to_string();
+                    None
+                } else {
+                    let dir = remote_join(&current_path, &name);
+                    panel.status = format!("创建目录 {dir}…");
+                    Some(SftpJob::Mkdir {
+                        session_id,
+                        dir,
+                        refresh_path: current_path,
+                    })
+                }
+            }
+            SftpAction::Rename { old, new } => {
+                panel.status = format!("重命名 {old}…");
+                Some(SftpJob::Rename {
+                    session_id,
+                    old,
+                    new,
+                    refresh_path: current_path,
+                })
+            }
+            SftpAction::Remove { remote, is_dir } => {
+                panel.status = format!("删除 {remote}…");
+                Some(SftpJob::Remove {
+                    session_id,
+                    remote,
+                    is_dir,
+                    refresh_path: current_path,
+                })
+            }
+            SftpAction::Upload { local, overwrite } => {
+                let local = local.trim().to_string();
+                if local.is_empty() {
+                    panel.status = "本地路径不能为空".to_string();
+                    None
+                } else {
+                    panel.status = format!("上传 {local}…");
+                    Some(SftpJob::Upload {
+                        session_id,
+                        remote_dir: current_path,
+                        local,
+                        overwrite,
+                    })
+                }
+            }
+            SftpAction::Download { remote, local } => {
+                let remote = remote.trim().to_string();
+                let local = local.trim().to_string();
+                if remote.is_empty() || local.is_empty() {
+                    panel.status = "远端/本地路径不能为空".to_string();
+                    None
+                } else {
+                    panel.status = format!("下载 {remote}…");
+                    Some(SftpJob::Download {
+                        session_id,
+                        remote,
+                        local,
+                    })
+                }
+            }
+        };
+        if let Some(job) = job {
+            self.spawn_sftp_job(job);
+        }
+    }
+}
+
+pub(super) fn show_sftp_panel_ui(
+    ui: &mut egui::Ui,
+    panel: &mut SftpPanel,
+) -> (Option<SftpAction>, Option<SftpInputDialog>) {
+    let mut sftp_action: Option<SftpAction> = None;
+    let mut sftp_input_request: Option<SftpInputDialog> = None;
+    macro_rules! sftp_dir_menu {
+        ($ui:expr, $action:ident, $request:ident) => {{
+            let ui = $ui;
+            if ui.button("上传文件…").clicked() {
+                if let Some(local) = rfd::FileDialog::new().pick_file() {
+                    $action = Some(SftpAction::Upload {
+                        local: local.to_string_lossy().into_owned(),
+                        overwrite: true,
+                    });
+                }
+                ui.close();
+            }
+            if ui.button("新建目录").clicked() {
+                $request = Some(SftpInputDialog {
+                    title: "新建目录".to_string(),
+                    message: "目录名：".to_string(),
+                    value: String::new(),
+                    kind: SftpInputKind::Mkdir,
+                    error: String::new(),
+                    focus_pending: true,
+                });
+                ui.close();
+            }
+        }};
+    }
+    ui.horizontal(|ui| {
+        ui.strong("SFTP");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("关闭 SFTP").clicked() {
+                sftp_action = Some(SftpAction::Close);
+            }
+        });
+    });
+    let path_label = format!("\u{200E}{}", panel.path);
+    let path_response = ui.add(
+        egui::Label::new(
+            egui::RichText::new(path_label).color(ui.visuals().weak_text_color()),
+        )
+        .sense(egui::Sense::click())
+        .truncate(),
+    );
+    path_response.context_menu(|ui| {
+        sftp_dir_menu!(ui, sftp_action, sftp_input_request);
+    });
+    if !panel.status.is_empty() {
+        ui.colored_label(egui::Color32::from_rgb(255, 170, 80), &panel.status);
+    }
+    if !panel.progress.is_empty() {
+        ui.label(&panel.progress);
+    }
+    ui.separator();
+    egui::ScrollArea::vertical()
+        .id_salt("poc-sftp-list")
+        .max_height(300.0)
+        .show(ui, |ui| {
+            let path = panel.path.clone();
+            if path != "/" {
+                let parent = ui.selectable_label(false, "📁 ..");
+                if parent.double_clicked() {
+                    sftp_action = Some(SftpAction::Up);
+                }
+            }
+            for entry in &panel.entries {
+                let remote = remote_join(&path, &entry.name);
+                let icon = if entry.is_dir { "📁" } else { "📄" };
+                ui.horizontal(|ui| {
+                    let name_response =
+                        ui.selectable_label(false, format!("{icon} {}", entry.name));
+                    if name_response.double_clicked() && entry.is_dir {
+                        sftp_action = Some(SftpAction::OpenDir(remote.clone()));
+                    }
+                    name_response.context_menu(|ui| {
+                        if !entry.is_dir && ui.button("下载").clicked() {
+                            if let Some(local) = rfd::FileDialog::new()
+                                .set_file_name(&entry.name)
+                                .save_file()
+                            {
+                                sftp_action = Some(SftpAction::Download {
+                                    remote: remote.clone(),
+                                    local: local.to_string_lossy().into_owned(),
+                                });
+                            }
+                            ui.close();
+                        }
+                        if ui.button("重命名").clicked() {
+                            sftp_input_request = Some(SftpInputDialog {
+                                title: "重命名".to_string(),
+                                message: "新名称：".to_string(),
+                                value: entry.name.clone(),
+                                kind: SftpInputKind::Rename {
+                                    remote: remote.clone(),
+                                },
+                                error: String::new(),
+                                focus_pending: true,
+                            });
+                            ui.close();
+                        }
+                        if ui.button("删除").clicked() {
+                            sftp_action = Some(SftpAction::Remove {
+                                remote: remote.clone(),
+                                is_dir: entry.is_dir,
+                            });
+                            ui.close();
+                        }
+                    });
+                    ui.with_layout(
+                        egui::Layout::right_to_left(egui::Align::Center),
+                        |ui| {
+                            let size = if entry.is_dir {
+                                String::new()
+                            } else {
+                                format_size(entry.size)
+                            };
+                            let size_response =
+                                ui.add(egui::Label::new(size).sense(egui::Sense::click()));
+                            size_response.context_menu(|ui| {
+                                sftp_dir_menu!(ui, sftp_action, sftp_input_request);
+                            });
+                        },
+                    );
+                });
+            }
+            if panel.entries.is_empty() {
+                ui.label("空目录");
+            }
+        });
+    (sftp_action, sftp_input_request)
+}
+
+fn format_size(size: u64) -> String {
+    if size < 1024 {
+        format!("{size} B")
+    } else if size < 1024 * 1024 {
+        format!("{:.1}K", size as f64 / 1024.0)
+    } else {
+        format!("{:.1}M", size as f64 / 1024.0 / 1024.0)
+    }
+}
+
+pub(super) fn remote_join(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
+}
+
+pub(super) fn parent_remote_path(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return "/".to_string();
+    }
+    match trimmed.rfind('/') {
+        Some(0) | None => "/".to_string(),
+        Some(index) => trimmed[..index].to_string(),
+    }
+}
+

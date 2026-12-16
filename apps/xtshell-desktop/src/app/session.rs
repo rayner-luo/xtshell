@@ -1,0 +1,473 @@
+use super::*;
+
+impl XtShellApp {
+    pub(super) fn push_tab(
+        &mut self,
+        ctx: &egui::Context,
+        session_id: String,
+        title: String,
+        protocol: &str,
+    ) {
+        let ui_id = self.next_ui_id;
+        self.next_ui_id += 1;
+        let (term_input_tx, term_input_rx) = mpsc::channel::<Vec<u8>>();
+        let (event_tx, event_rx) = mpsc::channel::<PtyEvent>();
+        let backend = TerminalBackend::new(ui_id, ctx.clone(), term_input_tx, event_tx);
+        let encoding = self.defaults.encoding.clone();
+        let decoder = decoder_for_encoding(&encoding);
+        self.tabs.push(Tab {
+            session_id,
+            protocol: protocol.to_string(),
+            title,
+            profile_id: None,
+            encoding,
+            font_family: None,
+            font_size: None,
+            color_scheme: None,
+            decoder,
+            connected: false,
+            closed: false,
+            recording: false,
+            log_path: None,
+            backend,
+            input_rx: term_input_rx,
+            event_rx,
+            size: (80, 24),
+            resize_retry: false,
+            status: None,
+        });
+        self.active = self.tabs.len() - 1;
+        self.focus_terminal = true;
+    }
+
+    pub(super) fn add_local_tab(&mut self, ctx: &egui::Context) {
+        self.local_count += 1;
+        let title = format!("本地 Shell {}", self.local_count);
+        let shell = if self.defaults.local_shell.trim().is_empty() {
+            None
+        } else {
+            Some(self.defaults.local_shell.clone())
+        };
+        let shell_args = shell
+            .as_ref()
+            .and_then(|_| {
+                if self.defaults.local_shell_args.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.defaults.local_shell_args.clone())
+                }
+            });
+        let config = SessionConfig {
+            protocol: "local".to_string(),
+            shell,
+            shell_args,
+            ..Default::default()
+        };
+        let session_id = self.rt.block_on(xtshell_core::connector::create_session(
+            self.core.clone(),
+            self.mgr.clone(),
+            config,
+        ));
+        log::info!("created local session {session_id}");
+        self.push_tab(ctx, session_id, title, "local");
+        self.status.clear();
+    }
+
+    pub(super) fn submit_connect_form(&mut self, ctx: &egui::Context, form: ProfileForm) {
+        let req = match form.to_request() {
+            Ok(req) => req,
+            Err(err) => {
+                let mut form = form;
+                form.error = err;
+                self.profile_form = Some(form);
+                return;
+            }
+        };
+        let title = match req.protocol.as_str() {
+            "ssh" => format!(
+                "SSH {}@{}",
+                req.username.clone().unwrap_or_default(),
+                req.host.clone().unwrap_or_default()
+            ),
+            "telnet" => match req.username.as_deref() {
+                Some(user) if !user.is_empty() => format!(
+                    "Telnet {}@{}",
+                    user,
+                    req.host.clone().unwrap_or_default()
+                ),
+                _ => format!("Telnet {}", req.host.clone().unwrap_or_default()),
+            },
+            "serial" => format!(
+                "Serial {}",
+                req.serial_port.clone().unwrap_or_default()
+            ),
+            "local" => req
+                .shell
+                .as_deref()
+                .map(|shell| {
+                    std::path::Path::new(shell)
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| shell.to_string())
+                })
+                .unwrap_or_else(|| "本地 Shell".to_string()),
+            other => other.to_string(),
+        };
+        let profiles = self.profiles.clone();
+        let req_for_save = req.clone();
+        if let Err(err) = self
+            .rt
+            .block_on(async move { profiles.lock().await.upsert_session(req_for_save) })
+        {
+            let mut form = form;
+            form.error = format!("保存档案失败: {err}");
+            self.profile_form = Some(form);
+            return;
+        }
+        let config = SessionConfig {
+            protocol: req.protocol.clone(),
+            host: req.host.clone(),
+            port: req.port,
+            username: req.username.clone(),
+            password: req.password.clone(),
+            private_key: req.private_key.clone(),
+            private_key_passphrase: req.private_key_passphrase.clone(),
+            serial_port: req.serial_port.clone(),
+            baud_rate: req.baud_rate,
+            data_bits: req.data_bits,
+            stop_bits: req.stop_bits,
+            parity: req.parity.clone(),
+            shell: req.shell.clone(),
+            shell_args: req.shell_args.clone(),
+            forwards: req.forwards.clone(),
+            socks5: req.socks5.clone(),
+            ..Default::default()
+        };
+        let session_id = self.rt.block_on(xtshell_core::connector::create_session(
+            self.core.clone(),
+            self.mgr.clone(),
+            config,
+        ));
+        log::info!("created {} session {session_id}", req.protocol);
+        self.push_tab(ctx, session_id, title, &req.protocol);
+        if let Some(tab) = self.tabs.last_mut() {
+            if let Some(encoding) = req.encoding.as_deref() {
+                tab.set_encoding(encoding);
+            }
+            if let Some(appearance) = req.terminal_appearance.as_ref() {
+                tab.font_family = appearance.font_family.clone();
+                tab.font_size = appearance.font_size;
+                tab.color_scheme = appearance.color_scheme.clone();
+            }
+        }
+        self.status.clear();
+    }
+
+    pub(super) fn add_profile_tab(&mut self, ctx: &egui::Context, profile_id: String, title: String) {
+        let profile_id_for_tab = profile_id.clone();
+        let profile_view = self.profile_view_by_id(&profile_id);
+        let protocol = profile_view
+            .as_ref()
+            .map(|profile| profile.protocol.clone())
+            .unwrap_or_default();
+        let result = self.rt.block_on(xtshell_core::connector::launch_from_profile(
+            self.core.clone(),
+            self.profiles.clone(),
+            self.mgr.clone(),
+            profile_id,
+            None,
+            None,
+            None,
+        ));
+        match result {
+            Ok(session_id) => {
+                log::info!("launched profile session {session_id} ({title})");
+                self.push_tab(ctx, session_id, title, &protocol);
+                if let Some(view) = profile_view.as_ref() {
+                    if let Some(tab) = self.tabs.last_mut() {
+                        tab.profile_id = Some(profile_id_for_tab);
+                        tab.apply_profile_view(view);
+                    }
+                }
+                self.status.clear();
+            }
+            Err(err) => {
+                self.status = format!("启动档案失败: {err}");
+                log::error!("{}", self.status);
+            }
+        }
+    }
+
+    pub(super) fn profile_view_by_id(&self, id: &str) -> Option<ProfileSessionView> {
+        let profiles = self.profiles.clone();
+        let wanted = id.to_string();
+        self.rt.block_on(async move {
+            profiles
+                .lock()
+                .await
+                .tree()
+                .sessions
+                .into_iter()
+                .find(|profile| profile.id == wanted)
+        })
+    }
+
+    pub(super) fn profile_name_by_id(&self, id: &str) -> String {
+        let profiles = self.profiles.clone();
+        let wanted = id.to_string();
+        let fallback = id.to_string();
+        self.rt.block_on(async move {
+            let tree = profiles.lock().await.tree();
+            tree.sessions
+                .into_iter()
+                .find(|p| p.id == wanted)
+                .map(|p| p.name)
+                .unwrap_or(fallback)
+        })
+    }
+
+    pub(super) fn save_profile_form(&mut self, form: ProfileForm) {
+        let req = match form.to_request() {
+            Ok(req) => req,
+            Err(err) => {
+                let mut form = form;
+                form.error = err;
+                self.profile_form = Some(form);
+                return;
+            }
+        };
+        let profiles = self.profiles.clone();
+        let folder = req.folder.clone();
+        let result = self.rt.block_on(async move {
+            profiles.lock().await.upsert_session(req)
+        });
+        match result {
+            Ok(id) => {
+                log::info!("profile saved: {id}");
+                self.status = format!("档案已保存: {id}");
+                self.profile_form = None;
+                if let Some(folder) = folder {
+                    self.expanded_folders.insert(folder);
+                }
+            }
+            Err(err) => {
+                let mut form = form;
+                form.error = format!("保存失败: {err}");
+                self.profile_form = Some(form);
+            }
+        }
+    }
+
+    pub(super) fn delete_profile_by_id(&mut self, id: String) {
+        let profiles = self.profiles.clone();
+        let wanted = id.clone();
+        let result = self
+            .rt
+            .block_on(async move { profiles.lock().await.delete_session(&wanted) });
+        match result {
+            Ok(()) => {
+                self.status = "档案已删除".to_string();
+            }
+            Err(err) => {
+                self.status = format!("删除档案失败: {err}");
+            }
+        }
+    }
+
+    pub(super) fn close_active_tab(&mut self) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let index = self.active.min(self.tabs.len() - 1);
+        self.close_tab(index);
+    }
+
+    pub(super) fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(index);
+        if index < self.active {
+            self.active -= 1;
+        } else if self.active >= self.tabs.len() {
+            self.active = self.tabs.len().saturating_sub(1);
+        }
+        self.hostkey_prompts.retain(|p| p.session_id != tab.session_id);
+        let mgr = self.mgr.clone();
+        let gate = self.core.host_key_gate.clone();
+        let session_id = tab.session_id.clone();
+        self.rt.spawn(async move {
+            gate.cancel(&session_id);
+            let stream = {
+                let mut guard = mgr.lock().await;
+                guard.take_for_close(&session_id)
+            };
+            match stream {
+                Ok(Some(mut stream)) => {
+                    if let Err(err) = stream.close().await {
+                        log::debug!("close {session_id}: {err}");
+                    }
+                }
+                Ok(None) => {}
+                Err(err) => log::debug!("take_for_close {session_id}: {err}"),
+            }
+        });
+    }
+
+    pub(super) fn reconnect_active(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            self.status = "没有活动会话".to_string();
+            return;
+        };
+        if !tab.closed {
+            self.status = "当前会话未断开".to_string();
+            return;
+        }
+        let active_index = self.active.min(self.tabs.len() - 1);
+        let old_session_id = tab.session_id.clone();
+        let lookup_session_id = old_session_id.clone();
+        let title = tab.title.clone();
+        let protocol = tab.protocol.clone();
+        let profile_id = tab.profile_id.clone();
+        let encoding = tab.encoding.clone();
+        let font_family = tab.font_family.clone();
+        let font_size = tab.font_size;
+        let color_scheme = tab.color_scheme.clone();
+        let mgr = self.mgr.clone();
+        let config = self.rt.block_on(async move {
+            for _ in 0..20 {
+                let result = mgr.lock().await.take_closed(&lookup_session_id);
+                if result.is_ok() {
+                    return result;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            mgr.lock().await.take_closed(&lookup_session_id)
+        });
+        let config = match config {
+            Ok(config) => config,
+            Err(err) => {
+                self.status = format!("重连失败: {err}");
+                return;
+            }
+        };
+        let new_session_id = self.rt.block_on(xtshell_core::connector::create_session(
+            self.core.clone(),
+            self.mgr.clone(),
+            config,
+        ));
+        log::info!("reconnected session {old_session_id} -> {new_session_id}");
+        self.tabs.remove(active_index);
+        if active_index < self.active {
+            self.active -= 1;
+        } else if self.active >= self.tabs.len() {
+            self.active = self.tabs.len().saturating_sub(1);
+        }
+        self.push_tab(ctx, new_session_id, title, &protocol);
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.profile_id = profile_id;
+            tab.set_encoding(&encoding);
+            tab.font_family = font_family;
+            tab.font_size = font_size;
+            tab.color_scheme = color_scheme;
+        }
+        self.status.clear();
+    }
+
+    pub(super) fn toggle_session_log(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            self.status = "没有活动会话".to_string();
+            return;
+        };
+        let session_id = tab.session_id.clone();
+        if tab.recording {
+            let mgr = self.mgr.clone();
+            let task_session_id = session_id.clone();
+            let result = self.rt.block_on(async move {
+                let mut guard = mgr.lock().await;
+                guard.stop_log(&task_session_id)
+            });
+            match result {
+                Ok(path) => {
+                    if let Some(tab) = self
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| tab.session_id == session_id)
+                    {
+                        tab.recording = false;
+                        tab.log_path = None;
+                    }
+                    self.status = format!("会话日志已保存: {path}");
+                }
+                Err(err) => self.status = format!("停止日志失败: {err}"),
+            }
+            return;
+        }
+        let default_name = format!("{}.txt", chrono::Local::now().format("%Y%m%d%H%M%S"));
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("保存会话日志")
+            .set_file_name(&default_name)
+            .add_filter("文本日志", &["txt", "log"])
+            .save_file()
+        else {
+            return;
+        };
+        let path_string = path.to_string_lossy().into_owned();
+        let mgr = self.mgr.clone();
+        let path_for_task = path_string.clone();
+        let task_session_id = session_id.clone();
+        let result = self.rt.block_on(async move {
+            let mut guard = mgr.lock().await;
+            guard.start_log(&task_session_id, &path_for_task)
+        });
+        match result {
+            Ok(saved) => {
+                if let Some(tab) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|tab| tab.session_id == session_id)
+                {
+                    tab.recording = true;
+                    tab.log_path = Some(saved.clone());
+                }
+                self.status = format!("记录会话日志: {saved}");
+            }
+            Err(err) => self.status = format!("开始记录日志失败: {err}"),
+        }
+    }
+
+    pub(super) fn copy_selection(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let text = tab.backend.selectable_content();
+        if text.is_empty() {
+            self.status = "没有选中内容".to_string();
+            return;
+        }
+        ctx.copy_text(text);
+        self.status.clear();
+    }
+
+    pub(super) fn paste_clipboard(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let result = (|| -> Result<String, String> {
+            let mut clipboard = arboard::Clipboard::new().map_err(|err| err.to_string())?;
+            clipboard.get_text().map_err(|err| err.to_string())
+        })();
+        match result {
+            Ok(text) => {
+                if !text.is_empty() {
+                    let _ = self.req_tx.send(UiRequest::Input {
+                        session_id: tab.session_id.clone(),
+                        data: text.into_bytes(),
+                    });
+                    self.status.clear();
+                }
+            }
+            Err(err) => self.status = format!("读取剪贴板失败: {err}"),
+        }
+    }
+}
