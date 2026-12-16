@@ -78,13 +78,38 @@ impl XtShellApp {
                         } else {
                             ("◌", ui.visuals().weak_text_color())
                         };
-                        ui.colored_label(state_color, state_icon);
-                        if ui.selectable_label(self.active == index, &tab.title).clicked() {
-                            select_tab = Some(index);
-                        }
-                        if terminal_tab_close_button(ui, tr("关闭")) {
-                            close_tab = Some(index);
-                        }
+                        let active = self.active == index;
+                        let frame = egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(6, 1))
+                            .corner_radius(egui::CornerRadius::same(4))
+                            .fill(if active {
+                                ui.visuals().selection.bg_fill
+                            } else {
+                                egui::Color32::TRANSPARENT
+                            });
+                        frame.show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let state_response = ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(state_icon).color(state_color),
+                                    )
+                                    .sense(egui::Sense::click()),
+                                );
+                                if state_response.clicked() {
+                                    select_tab = Some(index);
+                                }
+                                let title_response = ui
+                                    .add(egui::Label::new(&tab.title).sense(egui::Sense::click()))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if title_response.clicked() {
+                                    select_tab = Some(index);
+                                }
+                                if terminal_tab_close_button(ui, tr("关闭")) {
+                                    close_tab = Some(index);
+                                }
+                            });
+                        });
                         ui.separator();
                     }
                 },
