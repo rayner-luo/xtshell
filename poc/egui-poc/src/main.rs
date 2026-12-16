@@ -1,5 +1,4 @@
 mod app;
-mod ssh;
 
 fn main() -> eframe::Result {
     env_logger::init();

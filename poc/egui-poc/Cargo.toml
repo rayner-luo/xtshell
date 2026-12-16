@@ -9,7 +9,6 @@ eframe = "0.38"
 egui = "0.38"
 env_logger = "0.11"
 log = "0.4"
-portable-pty = "0.9"
-russh = "0.61"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
+xtshell-core = { path = "../../crates/xtshell-core" }
 xtshell-terminal = { path = "../xtshell-terminal" }

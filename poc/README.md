@@ -1,7 +1,8 @@
-# xtshell 2.0 / egui POC (P0)
+# xtshell 2.0 / egui POC (P0 + P2 progress)
 
 This directory is the isolated POC branch for replacing Tauri/WebView with egui.
-It does not modify or depend on the 1.x Tauri app.
+It does not modify or depend on the 1.x Tauri app. The egui POC now depends on
+`crates/xtshell-core` for sessions, transports, profiles and known_hosts handling.
 
 ## Run
 
@@ -14,38 +15,44 @@ Requires a desktop session (X11/Wayland). On Linux the POC uses the system font
 `/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf`; on Windows it uses
 `C:\Windows\Fonts\simhei.ttf`. Override with `XTSHELL_CJK_FONT=/path/to/font.ttf`.
 
+POC data (profiles, `secret.key`, `known_hosts`, zmodem temp) defaults to the platform
+data dir plus `xtshell-poc` (for example `~/.local/share/xtshell-poc` or
+`%APPDATA%\xtshell-poc`). Override with `POC_DATA_DIR=/path`.
+
 Automation hooks used by the POC:
 
-- `POC_TITLE=...` overrides the window title (useful when WSLg keeps a stale RDP window).
+- `POC_TITLE=...` overrides the window title.
+- `POC_DATA_DIR=...` overrides the POC data directory.
 - `POC_SSH_HOST/PORT/USER/PASSWORD` pre-opens one SSH tab at startup.
-- `POC_SSH_AUTO_INPUT=1` was used during validation; it is not part of the current source.
+- `POC_AUTO_ACCEPT_HOSTKEY=1` resolves host-key prompts automatically; otherwise a modal shows host/port/key/fingerprint.
+- `POC_PROFILE_ID=<id>` pre-launches a saved profile from `sessions.yaml` at startup.
 
-## Current P0 status
+## Current status
 
 Verified in this POC:
 
-- eframe 0.38 + `xtshell-terminal` (egui 0.38 / alacritty_terminal 0.26) builds and runs.
-- Local PTY tabs via `portable-pty`, using the transport-agnostic `feed()` path.
-- Shell input/output, `echo`, `vim` alternate screen, resize (PTY `stty size` follows the window).
-- CJK font rendering and committed CJK text; scrollback; copy/paste; `seq 1 20000` rough check.
-- SSH tab: password auth, PTY + shell, output feed, input write, resize (window-change).
-  Verified against a local Node `ssh2` mock server (connect/auth/data/input echo/resize).
-  Host key verification is intentionally accept-all and authentication is password-only for POC.
-- Native Windows release build (via `cargo xwin build --release --target x86_64-pc-windows-msvc`)
-  runs on Windows: cmd.exe ConPTY, CJK `simhei.ttf` font, ASCII input/echo, UNC cwd guard.
-- IME: terminal sets egui `IMEOutput` (`IMEPurpose::Terminal`), accepts `ImeEvent::Commit`,
-  and draws a basic inline preedit overlay.
+- eframe 0.38 + `xtshell-terminal` (egui 0.38 / alacritty_terminal 0.26) builds and runs on Linux and native Windows.
+- P2 core integration: the POC uses `xtshell-core` `SessionManager` + `connector` + `CoreRuntime`,
+  an `EventSink` implementation (`EguiEventSink`) feeding a Tokio channel, core input/resize handling,
+  SSH known_hosts / host-key prompt through `HostKeyGate`, and core profiles (list + launch).
+  The previous hand-written POC PTY/SSH transport code was removed.
+- Local Shell via core local PTY: Windows cmd.exe prompt, typing/echo, CJK font rendering.
+- SSH via core: mock-server validation for connect, password auth, PTY, output feed, input write,
+  `window-change` resize, and known_hosts writing. Native Windows visual check passed.
+- Microsoft Pinyin on Windows: inline preedit overlay + candidate window observed; Enter committed
+  composition text to the SSH session (mock server received `ABC` + CR).
+- Profile launch via core `launch_from_profile` (visual check: a saved local profile opens a second tab).
 
-Not yet done:
+Not yet done / remaining:
 
-- Manual real-IME verification under Microsoft Pinyin and Linux fcitx/ibus (the automated WSLg /
-  SendKeys runs are not a reliable IME-composition test). Preedit overlay is minimal.
-- Clipboard copy/paste on native Windows was not reliably automated (Linux copy/paste was verified).
-- Release-mode throughput/latency benchmarks; wgpu vs glow comparison.
-- SSH visual verification on native Windows (transport is shared and was verified on Linux).
-- Host-key verification/known_hosts, key auth, and SFTP/ZMODEM are out of P0 scope.
+- SFTP and ZMODEM UI in the egui POC. Core support exists and events are delivered to `EventSink`,
+  but the POC currently only logs them (no file browser/transfer dialogs yet).
+- Profile CRUD/editor and credential re-entry flow (POC lists and launches existing profiles only).
+- Manual host-key prompt accept/reject button test (auto-accept path verified).
+- Linux fcitx/ibus IME verification; Windows clipboard copy/paste automation; release throughput benchmarks;
+  wgpu vs glow comparison.
 
 ## Layout
 
 - `xtshell-terminal/` - forked egui terminal widget with external byte feed.
-- `egui-poc/` - eframe demo with local PTY and SSH tabs.
+- `egui-poc/` - eframe demo backed by `crates/xtshell-core` (local PTY + SSH tabs, host-key prompt, profile launcher).
