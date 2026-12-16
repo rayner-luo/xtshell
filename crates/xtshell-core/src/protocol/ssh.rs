@@ -50,12 +50,15 @@ impl HostKeyGate {
     }
 }
 
+/// 主机密钥确认提示回调（由宿主/EventSink 注入，core 不依赖任何 UI 框架）。
+pub type HostKeyPromptFn = Arc<dyn Fn(&HostKeyPrompt) + Send + Sync + 'static>;
+
 /// 主机密钥校验上下文：known_hosts 路径、用于弹确认框的通道。
 pub struct HostKeyCheck {
     pub known_hosts: std::path::PathBuf,
-    pub app: tauri::AppHandle,
     pub session_id: String,
     pub gate: Arc<HostKeyGate>,
+    pub prompt: HostKeyPromptFn,
 }
 
 pub struct ClientHandler {
@@ -100,18 +103,15 @@ impl client::Handler for ClientHandler {
             .fingerprint(russh::keys::ssh_key::HashAlg::Sha256)
             .to_string();
         let rx = self.check.gate.register(&self.check.session_id);
-        let _ = tauri::Emitter::emit(
-            &self.check.app,
-            "ssh-hostkey-prompt",
-            HostKeyPrompt {
-                session_id: self.check.session_id.clone(),
-                host: self.host.clone(),
-                port: self.port,
-                key_type: server_public_key.algorithm().as_str().to_string(),
-                fingerprint,
-                known_hosts: self.check.known_hosts.display().to_string(),
-            },
-        );
+        let prompt = HostKeyPrompt {
+            session_id: self.check.session_id.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            key_type: server_public_key.algorithm().as_str().to_string(),
+            fingerprint,
+            known_hosts: self.check.known_hosts.display().to_string(),
+        };
+        (self.check.prompt)(&prompt);
 
         let accepted = match tokio::time::timeout(Duration::from_secs(120), rx).await {
             Ok(Ok(accept)) => accept,

@@ -1,33 +1,27 @@
-mod applog;
-mod connector;
 mod commands;
-mod error;
+mod events;
 mod mcp;
-mod profile;
-mod protocol;
-mod session;
-mod sftp;
-mod zmodem;
 
 use std::sync::Arc;
 
 use tauri::Manager;
 use tokio::sync::Mutex;
 
-use session::manager::SharedManager;
+use xtshell_core::applog;
+use xtshell_core::events::EventSink;
+use xtshell_core::profile::{ProfileStore, SharedProfiles};
+use xtshell_core::runtime::CoreRuntime;
+use xtshell_core::session::manager::{SessionManager, SharedManager};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let mgr: SharedManager = Arc::new(Mutex::new(session::manager::SessionManager::new(64 * 1024)));
+    let mgr: SharedManager = Arc::new(Mutex::new(SessionManager::new(64 * 1024)));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .manage(mgr.clone())
-        .manage(zmodem::ZmodemRegistry::default())
-        .manage(sftp::SftpRegistry::default())
-        .manage(Arc::new(protocol::ssh::HostKeyGate::default()))
         .setup(move |app| {
             // 原生弹出（select 下拉等）默认浅色，与默认主题一致；
             // 深色用户由前端加载后经 set_native_theme 切换。
@@ -46,7 +40,7 @@ pub fn run() {
             ));
             applog::info(&format!("数据目录: {}", dir.display()));
 
-            let store = match profile::ProfileStore::open(&dir) {
+            let store = match ProfileStore::open(&dir) {
                 Ok(store) => {
                     applog::info("会话配置加载完成");
                     store
@@ -54,20 +48,22 @@ pub fn run() {
                 Err(e) => {
                     applog::error(&format!("会话配置加载失败: {e}（改用临时目录）"));
                     eprintln!("profile store init failed: {e}");
-                    profile::ProfileStore::open(&std::env::temp_dir().join("xtshell-fallback"))
+                    ProfileStore::open(&std::env::temp_dir().join("xtshell-fallback"))
                         .expect("fallback profile store")
                 }
             };
-            app.manage(Arc::new(Mutex::new(store)) as profile::SharedProfiles);
+            app.manage(Arc::new(Mutex::new(store)) as SharedProfiles);
+
+            let events: Arc<dyn EventSink> =
+                Arc::new(events::TauriEventSink::new(app.handle().clone()));
+            let runtime = Arc::new(CoreRuntime::new(events, dir.clone()));
+            app.manage(runtime.clone());
 
             let mgr2 = mgr.clone();
-            let profiles2 = app
-                .state::<profile::SharedProfiles>()
-                .inner()
-                .clone();
-            let handle = app.handle().clone();
+            let profiles2 = app.state::<SharedProfiles>().inner().clone();
+            let runtime2 = runtime.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = mcp::serve_mcp(mgr2, profiles2, handle, 9567).await {
+                if let Err(e) = mcp::serve_mcp(mgr2, profiles2, runtime2, 9567).await {
                     applog::error(&format!("MCP 服务启动失败: {e}"));
                     eprintln!("mcp server failed: {e}");
                 }

@@ -1,15 +1,16 @@
 // ZMODEM（lrzsz）支持：检测 → 用户决策 → 收/发状态机驱动
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::mpsc;
 use zmodem2::{Action, Event, FileInfo, Position, Receiver, Sender};
 
 use crate::error::AppError;
+use crate::events::EventSink;
 use crate::session::manager::{SessionId, SharedManager};
 
 /// ZRQINIT 起始序列针（sz 实测为 00 型二进制，rz 实测为 01 型含 hex 变体）
@@ -89,16 +90,16 @@ fn take_hint(id: &str) -> Option<ZmodemHint> {
 }
 
 /// 检测到 ZRQINIT 后的路由：有 hint → 直接弹对应选择框；无 hint → 三选兜底
-pub fn on_detected(app: &AppHandle, id: &str) {
+pub fn on_detected(events: &dyn EventSink, id: &str) {
     match take_hint(id) {
         Some(ZmodemHint::Download) => {
-            let _ = app.emit(&format!("zmodem-ask-dir-{id}"), ());
+            events.zmodem_ask_dir(id);
         }
         Some(ZmodemHint::Upload) => {
-            let _ = app.emit(&format!("zmodem-ask-files-{id}"), ());
+            events.zmodem_ask_files(id);
         }
         None => {
-            let _ = app.emit(&format!("zmodem-request-{id}"), ());
+            events.zmodem_request(id);
         }
     }
 }
@@ -262,10 +263,10 @@ pub struct ZmodemConflict {
     pub size: u64,
 }
 
-fn emit_progress(app: &AppHandle, id: &str, kind: &str, name: &str, done: u64, total: u64) {
-    let _ = app.emit(
-        &format!("zmodem-progress-{id}"),
-        ZmodemProgress {
+fn emit_progress(events: &dyn EventSink, id: &str, kind: &str, name: &str, done: u64, total: u64) {
+    events.zmodem_progress(
+        id,
+        &ZmodemProgress {
             kind: kind.into(),
             name: name.into(),
             done,
@@ -274,10 +275,10 @@ fn emit_progress(app: &AppHandle, id: &str, kind: &str, name: &str, done: u64, t
     );
 }
 
-fn emit_conflict(app: &AppHandle, id: &str, name: &str, size: u64, temp: &str, dest: &str) {
-    let _ = app.emit(
-        &format!("zmodem-conflict-{id}"),
-        ZmodemConflict {
+fn emit_conflict(events: &dyn EventSink, id: &str, name: &str, size: u64, temp: &str, dest: &str) {
+    events.zmodem_conflict(
+        id,
+        &ZmodemConflict {
             temp: temp.into(),
             name: name.into(),
             dest: dest.into(),
@@ -287,12 +288,8 @@ fn emit_conflict(app: &AppHandle, id: &str, name: &str, size: u64, temp: &str, d
 }
 
 /// 临时接收目录与唯一文件名
-fn temp_file_path(app: &AppHandle, id: &str, seq: u32, name: &str) -> PathBufResult {
-    let base = app
-        .path()
-        .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("xtshell-fallback"));
-    let dir = base.join("zmodem");
+fn temp_file_path(data_dir: &Path, id: &str, seq: u32, name: &str) -> PathBufResult {
+    let dir = data_dir.join("zmodem");
     let _ = std::fs::create_dir_all(&dir);
     let basename = std::path::Path::new(name)
         .file_name()
@@ -306,7 +303,7 @@ fn temp_file_path(app: &AppHandle, id: &str, seq: u32, name: &str) -> PathBufRes
     Ok(dir.join(format!("{id}-{seq}-{nanos}-{basename}")))
 }
 
-type PathBufResult = Result<std::path::PathBuf, ()>;
+type PathBufResult = Result<PathBuf, ()>;
 
 async fn write_wire(mgr: &SharedManager, id: &str, bytes: &[u8]) -> Result<(), AppError> {
     mgr.lock()
@@ -330,7 +327,8 @@ async fn move_file(temp: &str, dest: &str) -> Result<(), String> {
 
 /// 用户选择保存目录后启动 Receiver 泵：文件先写临时文件，完成后落到选定目录
 pub fn start_receiver(
-    app: AppHandle,
+    events: Arc<dyn EventSink>,
+    data_dir: PathBuf,
     mgr: SharedManager,
     reg: &ZmodemRegistry,
     id: &SessionId,
@@ -352,8 +350,8 @@ pub fn start_receiver(
     }
 
     let id2 = id.clone();
-    tauri::async_runtime::spawn(async move {
-        run_rx(app, mgr, entry, id2, wire_rx, stash, dest_dir).await;
+    tokio::spawn(async move {
+        run_rx(events, data_dir, mgr, entry, id2, wire_rx, stash, dest_dir).await;
     });
     Ok(())
 }
@@ -361,7 +359,8 @@ pub fn start_receiver(
 /// 接收泵：驱动 Receiver 状态机直到会话结束。
 /// 自动接收：文件先写临时文件，完成后 rename 到选定目录（冲突时交前端裁决）。
 async fn run_rx(
-    app: AppHandle,
+    events: Arc<dyn EventSink>,
+    data_dir: PathBuf,
     mgr: SharedManager,
     entry: Arc<Mutex<ZmodemState>>,
     id: String,
@@ -371,13 +370,13 @@ async fn run_rx(
 ) {
     let done = PumpDone {
         entry,
-        app: app.clone(),
+        events: events.clone(),
         id: id.clone(),
     };
     let mut receiver = match Receiver::with_flow_control(0, true) {
         Ok(r) => r,
         Err(_) => {
-            emit_progress(&app, &id, "error", "receiver init failed", 0, 0);
+            emit_progress(&*events, &id, "error", "receiver init failed", 0, 0);
             finish_pump(done, wire_rx).await;
             return;
         }
@@ -435,7 +434,7 @@ async fn run_rx(
                         if f.write_all(&owned).await.is_ok() {
                             file_done += owned.len() as u64;
                             let _ = receiver.file_written(owned.len());
-                            emit_progress(&app, &id, "progress", &file_name, file_done, file_total);
+                            emit_progress(&*events, &id, "progress", &file_name, file_done, file_total);
                             progressed = true;
                         } else {
                             let _ = receiver.abort();
@@ -454,7 +453,7 @@ async fn run_rx(
                     file_done = 0;
                     file_total = info.size.map(|s| s.get() as u64).unwrap_or(0);
                     file_seq += 1;
-                    match temp_file_path(&app, &id, file_seq, &file_name) {
+                    match temp_file_path(&data_dir, &id, file_seq, &file_name) {
                         Ok(path) => match tokio::fs::File::create(&path).await {
                             Ok(f) => {
                                 temp_path = path.to_string_lossy().into_owned();
@@ -463,7 +462,7 @@ async fn run_rx(
                             }
                             Err(e) => {
                                 emit_progress(
-                                    &app,
+                                    &*events,
                                     &id,
                                     "error",
                                     &format!("create temp: {e}"),
@@ -477,7 +476,7 @@ async fn run_rx(
                             let _ = receiver.skip_file();
                         }
                     }
-                    emit_progress(&app, &id, "start", &file_name, 0, file_total);
+                    emit_progress(&*events, &id, "start", &file_name, 0, file_total);
                     progressed = true;
                 }
                 Event::FileCompleted => {
@@ -494,33 +493,33 @@ async fn run_rx(
                             let dest = std::path::Path::new(dir).join(&base);
                             let dest_str = dest.to_string_lossy().into_owned();
                             if dest.exists() {
-                                emit_conflict(&app, &id, &base, file_total, &temp_path, &dest_str);
+                                emit_conflict(&*events, &id, &base, file_total, &temp_path, &dest_str);
                             } else {
                                 match move_file(&temp_path, &dest_str).await {
                                     Ok(()) => {
                                         emit_progress(
-                                            &app, &id, "saved", &dest_str, file_done, file_total,
+                                            &*events, &id, "saved", &dest_str, file_done, file_total,
                                         );
                                     }
                                     Err(e) => {
-                                        emit_progress(&app, &id, "error", &e, 0, 0);
+                                        emit_progress(&*events, &id, "error", &e, 0, 0);
                                     }
                                 }
                             }
                         }
                         None => {
-                            emit_progress(&app, &id, "unsaved", &temp_path, file_done, file_total)
+                            emit_progress(&*events, &id, "unsaved", &temp_path, file_done, file_total)
                         }
                     }
                     // 临时文件责任已移交（moved 或 conflict 命令处理），泵不再负责清理
                     temp_path.clear();
                 }
                 Event::SessionCompleted => {
-                    emit_progress(&app, &id, "complete", "", 0, 0);
+                    emit_progress(&*events, &id, "complete", "", 0, 0);
                     finishing = true;
                 }
                 Event::Aborted => {
-                    emit_progress(&app, &id, "aborted", "", 0, 0);
+                    emit_progress(&*events, &id, "aborted", "", 0, 0);
                     finishing = true;
                 }
                 _ => {}
@@ -552,7 +551,7 @@ async fn run_rx(
 
 struct PumpDone {
     entry: Arc<Mutex<ZmodemState>>,
-    app: AppHandle,
+    events: Arc<dyn EventSink>,
     id: String,
 }
 
@@ -567,13 +566,13 @@ async fn finish_pump(done: PumpDone, mut wire_rx: mpsc::UnboundedReceiver<Vec<u8
         leftover.extend_from_slice(&chunk);
     }
     if !leftover.is_empty() {
-        let _ = done.app.emit(&format!("session-output-{}", done.id), leftover);
+        done.events.session_output(&done.id, &leftover);
     }
 }
 
 /// 用户选择「发送」：启动 Sender 泵
 pub fn start_sender(
-    app: AppHandle,
+    events: Arc<dyn EventSink>,
     mgr: SharedManager,
     reg: &ZmodemRegistry,
     id: &SessionId,
@@ -595,15 +594,15 @@ pub fn start_sender(
     }
 
     let id2 = id.clone();
-    tauri::async_runtime::spawn(async move {
-        run_tx(app, mgr, entry, id2, wire_rx, stash, paths).await;
+    tokio::spawn(async move {
+        run_tx(events, mgr, entry, id2, wire_rx, stash, paths).await;
     });
     Ok(())
 }
 
 /// 发送泵：驱动 Sender 状态机，逐个发送文件
 async fn run_tx(
-    app: AppHandle,
+    events: Arc<dyn EventSink>,
     mgr: SharedManager,
     entry: Arc<Mutex<ZmodemState>>,
     id: String,
@@ -613,13 +612,13 @@ async fn run_tx(
 ) {
     let done = PumpDone {
         entry,
-        app: app.clone(),
+        events: events.clone(),
         id: id.clone(),
     };
     let mut sender = match Sender::new() {
         Ok(s) => s,
         Err(_) => {
-            emit_progress(&app, &id, "error", "sender init failed", 0, 0);
+            emit_progress(&*events, &id, "error", "sender init failed", 0, 0);
             finish_pump(done, wire_rx).await;
             return;
         }
@@ -638,17 +637,17 @@ async fn run_tx(
                 Some(Position::new(size as u32)),
             )) {
                 Ok(()) => {
-                    emit_progress(&app, &id, "start", &name, 0, size);
+                    emit_progress(&*events, &id, "start", &name, 0, size);
                     Some((f, name, size))
                 }
                 Err(e) => {
-                    emit_progress(&app, &id, "error", &format!("{name}: {e}"), 0, 0);
+                    emit_progress(&*events, &id, "error", &format!("{name}: {e}"), 0, 0);
                     let _ = sender.abort();
                     None
                 }
             },
             Err(e) => {
-                emit_progress(&app, &id, "error", &e, 0, 0);
+                emit_progress(&*events, &id, "error", &e, 0, 0);
                 let _ = sender.abort();
                 None
             }
@@ -709,13 +708,13 @@ async fn run_tx(
                         }
                         Ok(n) => {
                             let done = offset.get() as u64 + n as u64;
-                            emit_progress(&app, &id, "progress", name, done, *size);
+                            emit_progress(&*events, &id, "progress", name, done, *size);
                             if sender.submit_file(&buf[..n]).is_err() {
                                 let _ = sender.abort();
                             }
                         }
                         Err(e) => {
-                            emit_progress(&app, &id, "error", &format!("{name}: {e}"), 0, 0);
+                            emit_progress(&*events, &id, "error", &format!("{name}: {e}"), 0, 0);
                             let _ = sender.abort();
                         }
                     }
@@ -727,7 +726,7 @@ async fn run_tx(
             Action::Event(event) => match event {
                 Event::FileCompleted => {
                     if let Some((_, name, _)) = current.take() {
-                        emit_progress(&app, &id, "done", &name, 0, 0);
+                        emit_progress(&*events, &id, "done", &name, 0, 0);
                     }
                     progressed = true;
                     // 发送下一个文件或结束会话
@@ -739,18 +738,18 @@ async fn run_tx(
                                     Some(Position::new(size as u32)),
                                 )) {
                                     Ok(()) => {
-                                        emit_progress(&app, &id, "start", &name, 0, size);
+                                        emit_progress(&*events, &id, "start", &name, 0, size);
                                         Some((f, name, size))
                                     }
                                     Err(e) => {
-                                        emit_progress(&app, &id, "error", &format!("{name}: {e}"), 0, 0);
+                                        emit_progress(&*events, &id, "error", &format!("{name}: {e}"), 0, 0);
                                         let _ = sender.abort();
                                         None
                                     }
                                 }
                             }
                             Err(e) => {
-                                emit_progress(&app, &id, "error", &e, 0, 0);
+                                emit_progress(&*events, &id, "error", &e, 0, 0);
                                 let _ = sender.abort();
                                 None
                             }
@@ -764,11 +763,11 @@ async fn run_tx(
                     };
                 }
                 Event::SessionCompleted => {
-                    emit_progress(&app, &id, "complete", "", 0, 0);
+                    emit_progress(&*events, &id, "complete", "", 0, 0);
                     finishing = true;
                 }
                 Event::Aborted => {
-                    emit_progress(&app, &id, "aborted", "", 0, 0);
+                    emit_progress(&*events, &id, "aborted", "", 0, 0);
                     finishing = true;
                 }
                 _ => {}
@@ -820,7 +819,7 @@ fn take_pending_stash(state: &mut ZmodemState) -> Option<Vec<u8>> {
 
 /// 用户取消：复位为透传，并用暂存字节驱动一次 abort，让远端干净退出
 pub async fn cancel_transfer(
-    app: AppHandle,
+    events: &dyn EventSink,
     mgr: SharedManager,
     reg: &ZmodemRegistry,
     id: &SessionId,
@@ -830,7 +829,7 @@ pub async fn cancel_transfer(
         let mut guard = entry.lock().unwrap();
         take_pending_stash(&mut guard)
     };
-    emit_progress(&app, id, "cancelled", "", 0, 0);
+    emit_progress(&*events, id, "cancelled", "", 0, 0);
     let Some(stash) = stash else { return };
 
     // 主动发送 CAN 序列让远端 zmodem 退出
@@ -864,6 +863,53 @@ pub async fn cancel_transfer(
                 _ => break,
             }
         }
+    }
+}
+
+/// 冲突裁决：overwrite=覆盖 / rename=自动改名 / skip=删除临时文件
+pub async fn resolve_conflict(temp: &str, dest: &str, choice: &str) -> Result<(), AppError> {
+    match choice {
+        "overwrite" => {
+            if tokio::fs::rename(temp, dest).await.is_ok() {
+                return Ok(());
+            }
+            tokio::fs::copy(temp, dest)
+                .await
+                .map_err(|e| AppError::Connection(e.to_string()))?;
+            let _ = tokio::fs::remove_file(temp).await;
+            Ok(())
+        }
+        "rename" => {
+            let path = std::path::Path::new(dest);
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|e| format!(".{e}"))
+                .unwrap_or_default();
+            let parent = path.parent().unwrap_or(std::path::Path::new("."));
+            let mut n = 1;
+            loop {
+                let candidate = parent.join(format!("{stem} ({n}){ext}"));
+                if !candidate.exists() {
+                    let dest_str = candidate.to_string_lossy().into_owned();
+                    if tokio::fs::rename(temp, &dest_str).await.is_ok() {
+                        return Ok(());
+                    }
+                    tokio::fs::copy(temp, &dest_str)
+                        .await
+                        .map_err(|e| AppError::Connection(e.to_string()))?;
+                    let _ = tokio::fs::remove_file(temp).await;
+                    return Ok(());
+                }
+                n += 1;
+            }
+        }
+        "skip" => {
+            let _ = tokio::fs::remove_file(temp).await;
+            Ok(())
+        }
+        _ => Err(AppError::Connection("invalid conflict choice".into())),
     }
 }
 

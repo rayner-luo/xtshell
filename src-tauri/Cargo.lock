@@ -7118,26 +7118,37 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 name = "xtshell"
 version = "1.3.1"
 dependencies = [
- "aes-gcm 0.10.3",
- "async-trait",
  "axum",
- "base64 0.22.1",
- "chrono",
  "gtk",
- "portable-pty",
- "rand 0.8.8",
  "rmcp",
  "russh",
- "russh-sftp",
  "schemars 1.2.2",
  "serde",
  "serde_json",
- "serde_yaml",
  "tauri",
  "tauri-build",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tokio",
+ "tokio-serial",
+ "xtshell-core",
+]
+
+[[package]]
+name = "xtshell-core"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm 0.10.3",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "portable-pty",
+ "rand 0.8.8",
+ "russh",
+ "russh-sftp",
+ "serde",
+ "serde_yaml",
  "thiserror 2.0.20",
  "tokio",
  "tokio-serial",

@@ -9,6 +9,10 @@ src-tauri/gen
 poc/*/target
 poc/xtshell-terminal/Cargo.lock
 
+# 独立 core crate 的构建产物 / 独立解析产生的锁文件（应用构建使用 src-tauri/Cargo.lock）
+crates/*/target
+crates/*/Cargo.lock
+
 # 日志
 logs
 *.log
