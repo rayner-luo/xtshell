@@ -10,6 +10,27 @@ pub struct PocApp {
     active: usize,
     next_id: u64,
     status: String,
+    ssh_dialog: Option<SshForm>,
+}
+
+struct SshForm {
+    host: String,
+    port: String,
+    username: String,
+    password: String,
+}
+
+impl Default for SshForm {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: "22".to_string(),
+            username: std::env::var("USER")
+                .or_else(|_| std::env::var("USERNAME"))
+                .unwrap_or_default(),
+            password: String::new(),
+        }
+    }
 }
 
 struct Tab {
@@ -17,14 +38,20 @@ struct Tab {
     backend: TerminalBackend,
     output_rx: Receiver<Vec<u8>>,
     event_rx: Receiver<PtyEvent>,
-    master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
-    child: Box<dyn portable_pty::Child + Send + Sync>,
+    master: Option<Arc<Mutex<Box<dyn MasterPty + Send>>>>,
+    child: Option<Box<dyn portable_pty::Child + Send + Sync>>,
+    resize_tx: Option<tokio::sync::mpsc::UnboundedSender<(u32, u32)>>,
+    status_rx: Option<Receiver<String>>,
+    status: Option<String>,
+    _ssh_runtime: Option<tokio::runtime::Runtime>,
     size: (u16, u16),
 }
 
 impl Drop for Tab {
     fn drop(&mut self) {
-        let _ = self.child.kill();
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+        }
     }
 }
 
@@ -113,8 +140,40 @@ impl Tab {
             backend,
             output_rx,
             event_rx,
-            master,
-            child,
+            master: Some(master),
+            child: Some(child),
+            resize_tx: None,
+            status_rx: None,
+            status: None,
+            _ssh_runtime: None,
+            size: (80, 24),
+        })
+    }
+
+    fn new_ssh(
+        id: u64,
+        ctx: egui::Context,
+        title: String,
+        host: String,
+        port: u16,
+        username: String,
+        password: String,
+    ) -> Result<Self, String> {
+        let transport =
+            crate::ssh::SshTransport::connect(ctx.clone(), host, port, username, password)?;
+        let (event_tx, event_rx) = mpsc::channel::<PtyEvent>();
+        let backend = TerminalBackend::new(id, ctx, transport.input_tx, event_tx);
+        Ok(Self {
+            title,
+            backend,
+            output_rx: transport.output_rx,
+            event_rx,
+            master: None,
+            child: None,
+            resize_tx: Some(transport.resize_tx),
+            status_rx: Some(transport.status_rx),
+            status: None,
+            _ssh_runtime: Some(transport._runtime),
             size: (80, 24),
         })
     }
@@ -132,19 +191,32 @@ impl Tab {
                 self.title = title;
             }
         }
+        if let Some(status_rx) = &self.status_rx {
+            while let Ok(text) = status_rx.try_recv() {
+                if text.starts_with("SSH 已连接") {
+                    self.status = None;
+                } else {
+                    self.status = Some(text);
+                }
+            }
+        }
     }
 
     fn resize_if_needed(&mut self) {
         let (cols, rows) = self.backend.size();
         if cols > 0 && rows > 0 && (cols, rows) != self.size {
             self.size = (cols, rows);
-            if let Ok(master) = self.master.lock() {
-                let _ = master.resize(PtySize {
-                    rows,
-                    cols,
-                    pixel_width: 0,
-                    pixel_height: 0,
-                });
+            if let Some(master) = &self.master {
+                if let Ok(master) = master.lock() {
+                    let _ = master.resize(PtySize {
+                        rows,
+                        cols,
+                        pixel_width: 0,
+                        pixel_height: 0,
+                    });
+                }
+            } else if let Some(resize_tx) = &self.resize_tx {
+                let _ = resize_tx.send((cols as u32, rows as u32));
             }
         }
     }
@@ -159,8 +231,27 @@ impl PocApp {
             active: 0,
             next_id: 0,
             status: String::new(),
+            ssh_dialog: None,
         };
         app.add_local_tab(&cc.egui_ctx);
+        // POC automation hook: pre-connect one SSH tab when env vars are set.
+        if let Ok(host) = std::env::var("POC_SSH_HOST") {
+            let port = std::env::var("POC_SSH_PORT")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(22);
+            let username = std::env::var("POC_SSH_USER").unwrap_or_default();
+            let password = std::env::var("POC_SSH_PASSWORD").unwrap_or_default();
+            app.add_ssh_tab(
+                &cc.egui_ctx,
+                SshForm {
+                    host,
+                    port: port.to_string(),
+                    username,
+                    password,
+                },
+            );
+        }
         app
     }
 
@@ -180,11 +271,53 @@ impl PocApp {
             }
         }
     }
+
+    fn add_ssh_tab(&mut self, ctx: &egui::Context, form: SshForm) {
+        let host = form.host.trim().to_string();
+        if host.is_empty() {
+            self.status = "SSH 主机不能为空".to_string();
+            return;
+        }
+        let port: u16 = match form.port.trim().parse() {
+            Ok(port) if port > 0 => port,
+            _ => {
+                self.status = format!("SSH 端口无效: {}", form.port);
+                return;
+            }
+        };
+        let username = form.username.trim().to_string();
+        if username.is_empty() {
+            self.status = "SSH 用户名不能为空".to_string();
+            return;
+        }
+        let id = self.next_id;
+        self.next_id += 1;
+        let title = format!("SSH {}@{}", username, host);
+        match Tab::new_ssh(id, ctx.clone(), title, host, port, username, form.password) {
+            Ok(tab) => {
+                self.tabs.push(tab);
+                self.active = self.tabs.len() - 1;
+                self.status.clear();
+            }
+            Err(err) => {
+                self.status = format!("打开 SSH 失败: {err}");
+                log::error!("{}", self.status);
+            }
+        }
+    }
 }
 
 impl eframe::App for PocApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+
+        for tab in &mut self.tabs {
+            tab.pump();
+        }
+        let active = self.active.min(self.tabs.len().saturating_sub(1));
+        if !self.tabs.is_empty() {
+            self.active = active;
+        }
 
         egui::Panel::top("poc-tabs").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -197,35 +330,35 @@ impl eframe::App for PocApp {
                 if ui.button("+ 本地 Shell").clicked() {
                     self.add_local_tab(&ctx);
                 }
+                if ui.button("SSH…").clicked() {
+                    self.ssh_dialog = Some(SshForm::default());
+                }
                 if ui.button("关闭当前").clicked() && !self.tabs.is_empty() {
                     self.tabs.remove(self.active.min(self.tabs.len() - 1));
                     self.active = self.active.min(self.tabs.len().saturating_sub(1));
                 }
             });
             ui.horizontal(|ui| {
-                ui.label("xtshell egui POC: 本地 PTY + 外部 feed 终端");
+                ui.label("xtshell egui POC: 本地 PTY / SSH → 外部 feed 终端");
                 if !self.status.is_empty() {
                     ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &self.status);
+                }
+                if let Some(tab) = self.tabs.get(self.active) {
+                    if let Some(status) = &tab.status {
+                        ui.colored_label(egui::Color32::from_rgb(255, 170, 80), status);
+                    }
                 }
             });
         });
 
-        for tab in &mut self.tabs {
-            tab.pump();
-        }
-
-        let active = self.active.min(self.tabs.len().saturating_sub(1));
-        if !self.tabs.is_empty() {
-            self.active = active;
-        }
-
         egui::CentralPanel::default().show(ui, |ui| {
             if self.tabs.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("没有会话，点击上方“+ 本地 Shell”");
+                    ui.label("没有会话，点击上方“+ 本地 Shell”或“SSH…”");
                 });
                 return;
             }
+            let active = self.active.min(self.tabs.len() - 1);
             let tab = &mut self.tabs[active];
             let terminal = TerminalView::new(ui, &mut tab.backend)
                 .set_focus(true)
@@ -245,6 +378,39 @@ impl eframe::App for PocApp {
                 }
             });
         });
+
+        if let Some(mut form) = self.ssh_dialog.take() {
+            let mut open = true;
+            let mut connect = false;
+            egui::Window::new("SSH 连接")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    egui::Grid::new("ssh-form").num_columns(2).show(ui, |ui| {
+                        ui.label("主机");
+                        ui.text_edit_singleline(&mut form.host);
+                        ui.end_row();
+                        ui.label("端口");
+                        ui.text_edit_singleline(&mut form.port);
+                        ui.end_row();
+                        ui.label("用户名");
+                        ui.text_edit_singleline(&mut form.username);
+                        ui.end_row();
+                        ui.label("密码");
+                        ui.add(egui::TextEdit::singleline(&mut form.password).password(true));
+                        ui.end_row();
+                    });
+                    if ui.button("连接").clicked() {
+                        connect = true;
+                    }
+                });
+            if connect {
+                self.add_ssh_tab(&ctx, form);
+            } else if open {
+                self.ssh_dialog = Some(form);
+            }
+        }
     }
 }
 
