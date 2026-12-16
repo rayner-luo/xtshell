@@ -271,7 +271,7 @@ impl XtShellApp {
                                                 if form.auth_mode == "key" {
                                                     ui.label(tr("私钥路径"));
                                                     ui.horizontal(|ui| {
-                                                        ui.add(
+                                                        let input_response = ui.add(
                                                             egui::TextEdit::singleline(
                                                                 &mut form.private_key,
                                                             )
@@ -280,7 +280,30 @@ impl XtShellApp {
                                                             )
                                                             .desired_width(280.0),
                                                         );
-                                                        if dialog_compact_button(ui, "…", true)
+                                                        // Keep the browse button exactly as tall as the key input.
+                                                        let input_height =
+                                                            input_response.rect.height();
+                                                        let browse_response = ui
+                                                            .scope(|ui| {
+                                                                ui.spacing_mut().button_padding =
+                                                                    egui::vec2(12.0, 4.0);
+                                                                ui.add_enabled(
+                                                                    true,
+                                                                    egui::Button::new(
+                                                                        egui::RichText::new("…")
+                                                                            .size(11.0),
+                                                                    )
+                                                                    .min_size(egui::vec2(
+                                                                        0.0,
+                                                                        input_height,
+                                                                    ))
+                                                                    .corner_radius(
+                                                                        egui::CornerRadius::same(4),
+                                                                    ),
+                                                                )
+                                                            })
+                                                            .inner;
+                                                        if browse_response
                                                             .on_hover_text(tr("选择私钥文件"))
                                                             .clicked()
                                                         {
