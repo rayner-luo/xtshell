@@ -1,0 +1,13 @@
+[package]
+name = "xtshell-egui-poc"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+eframe = "0.38"
+egui = "0.38"
+env_logger = "0.11"
+log = "0.4"
+portable-pty = "0.9"
+xtshell-terminal = { path = "../xtshell-terminal" }

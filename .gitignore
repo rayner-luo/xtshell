@@ -5,6 +5,10 @@ dist-ssr
 src-tauri/target
 src-tauri/gen
 
+# POC 独立 crate 构建产物
+poc/*/target
+poc/xtshell-terminal/Cargo.lock
+
 # 日志
 logs
 *.log
