@@ -3,6 +3,68 @@ use super::sftp::{parent_remote_path, remote_join, show_sftp_panel_ui};
 use super::menu::{context_menu_row, menu_popup_style};
 use super::theme::{dialog_button, dialog_footer};
 
+const RAIL_WIDTH: f32 = 44.0;
+const RAIL_TAB_HEIGHT: f32 = 92.0;
+
+/// Persistent vertical sidebar rail tab: icon over vertically stacked text.
+fn sidebar_rail_tab(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    active: bool,
+    enabled: bool,
+) -> bool {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(
+        egui::vec2(width, RAIL_TAB_HEIGHT),
+        egui::Sense::hover(),
+    );
+    let pointer_inside = ui.rect_contains_pointer(rect);
+    let visuals = ui.visuals().clone();
+    if enabled && (active || pointer_inside) {
+        let fill = if active {
+            visuals.selection.bg_fill
+        } else {
+            visuals.widgets.hovered.bg_fill
+        };
+        ui.painter().rect_filled(
+            rect.shrink2(egui::vec2(2.0, 2.0)),
+            egui::CornerRadius::same(4),
+            fill,
+        );
+    }
+    let text_color = if enabled {
+        visuals.text_color()
+    } else {
+        visuals.weak_text_color()
+    };
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(egui::vec2(2.0, 4.0)))
+            .layout(egui::Layout::top_down(egui::Align::Center)),
+    );
+    child.spacing_mut().item_spacing.y = 2.0;
+    child.add(
+        egui::Label::new(egui::RichText::new(icon).size(15.0).color(text_color))
+            .halign(egui::Align::Center),
+    );
+    child.add(
+        egui::Label::new(egui::RichText::new(label).size(12.0).color(text_color))
+            .halign(egui::Align::Center),
+    );
+    if enabled {
+        ui.interact(
+            rect,
+            ui.scope_id().with(("xtshell-rail-tab", label)),
+            egui::Sense::click(),
+        )
+        .on_hover_text(label.replace('\n', ""))
+        .clicked()
+    } else {
+        false
+    }
+}
+
 impl XtShellApp {
     pub(super) fn handle_profile_action(&mut self, ctx: &egui::Context, action: ProfileTreeAction) {
         match action {
@@ -151,66 +213,66 @@ impl XtShellApp {
         if active_protocol != "ssh" && sidebar_tab == SidebarTab::Sftp {
             sidebar_tab = SidebarTab::Sessions;
         }
-        if sidebar_collapsed {
-            egui::Panel::left("poc-sidebar-collapsed")
-                .resizable(false)
-                .exact_size(26.0)
-                .show(ui, |ui| {
-                    if ui
-                        .add(egui::Button::new("会\n话").frame(false))
-                        .on_hover_text("展开侧栏")
-                        .clicked()
-                    {
-                        sidebar_collapsed = false;
-                    }
-                });
-        } else {
+        egui::Panel::left("xtshell-sidebar-rail")
+            .resizable(false)
+            .exact_size(RAIL_WIDTH)
+            .frame(
+                egui::Frame::side_top_panel(ui.style())
+                    .inner_margin(egui::Margin::symmetric(4, 4)),
+            )
+            .show(ui, |ui| {
+                let rail_width = ui.available_width();
+                let collapse_label = if sidebar_collapsed { "»" } else { "«" };
+                let collapse_tip = if sidebar_collapsed { "展开侧栏" } else { "收起侧栏" };
+                if ui
+                    .add_sized(
+                        egui::vec2(rail_width, 30.0),
+                        egui::Button::new(
+                            egui::RichText::new(collapse_label)
+                                .size(15.0)
+                                .color(ui.visuals().hyperlink_color),
+                        )
+                        .frame(false),
+                    )
+                    .on_hover_text(collapse_tip)
+                    .clicked()
+                {
+                    sidebar_collapsed = !sidebar_collapsed;
+                }
+                ui.add_space(4.0);
+                if sidebar_rail_tab(
+                    ui,
+                    "👤",
+                    "会\n话",
+                    sidebar_tab == SidebarTab::Sessions,
+                    true,
+                ) {
+                    sidebar_tab = SidebarTab::Sessions;
+                    sidebar_collapsed = false;
+                }
+                ui.add_space(4.0);
+                if sidebar_rail_tab(
+                    ui,
+                    "🌐",
+                    "S\nF\nT\nP",
+                    sidebar_tab == SidebarTab::Sftp,
+                    active_protocol == "ssh",
+                ) {
+                    sidebar_tab = SidebarTab::Sftp;
+                    sidebar_collapsed = false;
+                }
+            });
+        if !sidebar_collapsed {
         let expanded_panel = egui::Panel::left("poc-sidebar")
             .resizable(true)
             .default_size(self.sidebar_width)
-            // Keep content inset consistent with the former header layout.
             .frame(
                 egui::Frame::side_top_panel(ui.style())
                     .inner_margin(egui::Margin::same(8)),
             )
             .show(ui, |ui| {
-                ui.allocate_ui_with_layout(
-                    egui::vec2(ui.available_width(), 44.0),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            if ui
-                                .selectable_label(sidebar_tab == SidebarTab::Sessions, "会话")
-                                .clicked()
-                            {
-                                sidebar_tab = SidebarTab::Sessions;
-                            }
-                            ui.add_enabled_ui(active_protocol == "ssh", |ui| {
-                                if ui
-                                    .selectable_label(sidebar_tab == SidebarTab::Sftp, "SFTP")
-                                    .clicked()
-                                {
-                                    sidebar_tab = SidebarTab::Sftp;
-                                }
-                            });
-                        });
-                        ui.with_layout(
-                            egui::Layout::right_to_left(egui::Align::Center),
-                            |ui| {
-                                if ui
-                                    .small_button("«")
-                                    .on_hover_text("收起侧栏")
-                                    .clicked()
-                                {
-                                    sidebar_collapsed = true;
-                                }
-                            },
-                        );
-                    },
-                );
-                ui.separator();
                 match sidebar_tab {
+
                     SidebarTab::Sessions => {
                         egui::ScrollArea::vertical()
                             .id_salt("poc-profile-tree")

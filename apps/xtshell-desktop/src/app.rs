@@ -1036,7 +1036,7 @@ impl XtShellApp {
             status: String::new(),
             sidebar_tab: SidebarTab::Sessions,
             sidebar_collapsed: false,
-            sidebar_width: 240.0,
+            sidebar_width: 204.0,
             expanded_folders: HashSet::new(),
             sidebar_edit: None,
             defaults: TerminalDefaults {
