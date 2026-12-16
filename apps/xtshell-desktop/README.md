@@ -36,6 +36,8 @@ cargo run --bin xtshell2
 
 当前已在 2.0 上验证/实现:
 
+- 下拉菜单图标：文件/编辑/会话/设置/工具/帮助菜单及主题子菜单全部使用 1.0 SVG 线性图标纹理（新增加
+  exit/about/palette/theme/forward 透明 PNG 资源），按 1.0 的浅/深色 icon-accent、accent、accent-blue、danger 着色。
 - 右键菜单与工具栏：左侧会话树右键菜单去掉快捷键占位列（固定 148px，仅图标+文字），SFTP 目录/文件右键菜单
   使用同一套固定宽度与图标样式；SFTP 的「..」目录恢复为双击返回上级（避免单击误触）。
 - 工具栏图标改为与 1.0 一致的线性 SVG 图标（由 icons.ts 渲染为透明 PNG 资源，按 1.0 浅/深主题配色着色），

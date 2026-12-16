@@ -16,6 +16,11 @@ pub(super) struct ToolbarIcons {
     pub sftp: egui::TextureHandle,
     pub mcp: egui::TextureHandle,
     pub log: egui::TextureHandle,
+    pub exit: egui::TextureHandle,
+    pub about: egui::TextureHandle,
+    pub palette: egui::TextureHandle,
+    pub theme: egui::TextureHandle,
+    pub forward: egui::TextureHandle,
 }
 
 impl ToolbarIcons {
@@ -55,6 +60,19 @@ impl ToolbarIcons {
             sftp: load_icon(ctx, "toolbar-sftp", include_bytes!("toolbar_icons/sftp.png")),
             mcp: load_icon(ctx, "toolbar-mcp", include_bytes!("toolbar_icons/mcp.png")),
             log: load_icon(ctx, "toolbar-log", include_bytes!("toolbar_icons/log.png")),
+            exit: load_icon(ctx, "menu-exit", include_bytes!("toolbar_icons/exit.png")),
+            about: load_icon(ctx, "menu-about", include_bytes!("toolbar_icons/about.png")),
+            palette: load_icon(
+                ctx,
+                "menu-palette",
+                include_bytes!("toolbar_icons/palette.png"),
+            ),
+            theme: load_icon(ctx, "menu-theme", include_bytes!("toolbar_icons/theme.png")),
+            forward: load_icon(
+                ctx,
+                "menu-forward",
+                include_bytes!("toolbar_icons/forward.png"),
+            ),
         }
     }
 }
