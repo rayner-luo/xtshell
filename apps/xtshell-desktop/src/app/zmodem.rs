@@ -28,13 +28,8 @@ impl XtShellApp {
             Err(err) => self.status = format!("ZMODEM 接收失败: {err}"),
         }
     }
-    pub(super) fn start_zmodem_sender(&mut self, session_id: &str, paths_text: &str) {
-        let paths: Vec<String> = paths_text
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(String::from)
-            .collect();
+
+    pub(super) fn start_zmodem_sender(&mut self, session_id: &str, paths: Vec<String>) {
         if paths.is_empty() {
             self.status = "ZMODEM 发送路径为空".to_string();
             return;
@@ -54,6 +49,37 @@ impl XtShellApp {
             Err(err) => self.status = format!("ZMODEM 发送失败: {err}"),
         }
     }
+
+    /// Remote `sz`: pick the local save folder directly, then start receiving.
+    pub(super) fn choose_zmodem_receive_dir(&mut self, session_id: String) {
+        let default_dir = self.core.data_dir.join("downloads");
+        let _ = std::fs::create_dir_all(&default_dir);
+        let mut dialog = rfd::FileDialog::new();
+        if default_dir.is_dir() {
+            dialog = dialog.set_directory(default_dir);
+        }
+        match dialog.pick_folder() {
+            Some(dir) => self.start_zmodem_receive(&session_id, &dir.to_string_lossy()),
+            None => self.cancel_zmodem(session_id),
+        }
+        self.focus_terminal = true;
+    }
+
+    /// Remote `rz`: pick local files directly, then start sending them.
+    pub(super) fn choose_zmodem_send_files(&mut self, session_id: String) {
+        match rfd::FileDialog::new().pick_files() {
+            Some(files) if !files.is_empty() => {
+                let paths = files
+                    .into_iter()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                self.start_zmodem_sender(&session_id, paths);
+            }
+            _ => self.cancel_zmodem(session_id),
+        }
+        self.focus_terminal = true;
+    }
+
     pub(super) fn cancel_zmodem(&mut self, session_id: String) {
         let events = self.core.events.clone();
         let mgr = self.mgr.clone();
@@ -68,6 +94,7 @@ impl XtShellApp {
             ctx.request_repaint();
         });
     }
+
     pub(super) fn resolve_zmodem_conflict(&mut self, temp: String, dest: String, choice: &'static str) {
         let tx = self.event_tx.clone();
         let ctx = self.ctx.clone();
@@ -94,34 +121,6 @@ impl XtShellApp {
                 .default_width(480.0)
                 .open(&mut open)
                 .show(ctx, |ui| match &mut prompt {
-                    ZmodemPrompt::AskDir { dir, .. } => {
-                        ui.label("远端正在发送文件（sz）。选择保存目录：");
-                        ui.text_edit_singleline(dir);
-                        dialog_footer(ui, |ui| {
-                            if dialog_button(ui, "开始接收", true, true).clicked() {
-                                action = Some(ZmodemUiAction::AcceptDir);
-                            }
-                            if dialog_button(ui, "取消", false, true).clicked() {
-                                action = Some(ZmodemUiAction::Cancel);
-                            }
-                        });
-                    }
-                    ZmodemPrompt::AskFiles { paths, .. } => {
-                        ui.label("远端正在接收文件（rz）。输入本地文件路径（每行一个）：");
-                        ui.add(
-                            egui::TextEdit::multiline(paths)
-                                .desired_rows(4)
-                                .desired_width(420.0),
-                        );
-                        dialog_footer(ui, |ui| {
-                            if dialog_button(ui, "开始发送", true, true).clicked() {
-                                action = Some(ZmodemUiAction::AcceptFiles);
-                            }
-                            if dialog_button(ui, "取消", false, true).clicked() {
-                                action = Some(ZmodemUiAction::Cancel);
-                            }
-                        });
-                    }
                     ZmodemPrompt::Request { .. } => {
                         ui.label("检测到 ZMODEM 会话，方向未知。");
                         dialog_footer(ui, |ui| {
@@ -154,35 +153,8 @@ impl XtShellApp {
                 });
             let session_id = prompt.session_id().to_string();
             match action {
-                Some(ZmodemUiAction::AcceptDir) => {
-                    if let ZmodemPrompt::AskDir { session_id, dir } = &prompt {
-                        self.start_zmodem_receive(session_id, dir);
-                    }
-                }
-                Some(ZmodemUiAction::AcceptFiles) => {
-                    if let ZmodemPrompt::AskFiles { session_id, paths } = &prompt {
-                        self.start_zmodem_sender(session_id, paths);
-                    }
-                }
-                Some(ZmodemUiAction::ChooseDir) => {
-                    let dir = self
-                        .core
-                        .data_dir
-                        .join("downloads")
-                        .to_string_lossy()
-                        .into_owned();
-                    self.zmodem_prompts
-                        .insert(0, ZmodemPrompt::AskDir { session_id, dir });
-                }
-                Some(ZmodemUiAction::ChooseFiles) => {
-                    self.zmodem_prompts.insert(
-                        0,
-                        ZmodemPrompt::AskFiles {
-                            session_id,
-                            paths: String::new(),
-                        },
-                    );
-                }
+                Some(ZmodemUiAction::ChooseDir) => self.choose_zmodem_receive_dir(session_id),
+                Some(ZmodemUiAction::ChooseFiles) => self.choose_zmodem_send_files(session_id),
                 Some(ZmodemUiAction::Cancel) => self.cancel_zmodem(session_id),
                 Some(ZmodemUiAction::Conflict(choice)) => {
                     if let ZmodemPrompt::Conflict { temp, dest, .. } = prompt {

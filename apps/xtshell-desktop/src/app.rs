@@ -798,8 +798,6 @@ enum SftpAction {
 }
 
 enum ZmodemPrompt {
-    AskDir { session_id: String, dir: String },
-    AskFiles { session_id: String, paths: String },
     Request { session_id: String },
     Conflict {
         session_id: String,
@@ -813,17 +811,13 @@ enum ZmodemPrompt {
 impl ZmodemPrompt {
     fn session_id(&self) -> &str {
         match self {
-            ZmodemPrompt::AskDir { session_id, .. }
-            | ZmodemPrompt::AskFiles { session_id, .. }
-            | ZmodemPrompt::Request { session_id }
+            ZmodemPrompt::Request { session_id }
             | ZmodemPrompt::Conflict { session_id, .. } => session_id,
         }
     }
 }
 
 enum ZmodemUiAction {
-    AcceptDir,
-    AcceptFiles,
     ChooseDir,
     ChooseFiles,
     Cancel,

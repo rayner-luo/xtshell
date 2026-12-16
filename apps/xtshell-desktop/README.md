@@ -36,6 +36,11 @@ cargo run --bin xtshell2
 
 当前已在 2.0 上验证/实现:
 
+- 终端键盘焦点：TerminalView 获得焦点时设置 EventFilter（tab / 方向键 / escape 全部锁定），Tab/Shift+Tab
+  作为 `\t` 发送给 shell 实现补全，不再把焦点切换到菜单或其他控件。
+- ZMODEM 直接原生选择：远端 `sz`（本端接收）检测到后立即弹出目录选择框并开始接收；远端 `rz`（本端发送）
+  立即弹出多文件选择框并开始发送；取消原生选择框会取消本次传输。方向未知的兜底弹窗按钮也直接打开对应原生
+  选择框，不再出现路径文本框和「开始接收/开始发送」中间页；同名冲突裁决窗口保留。
 - Windows 构建使用 GUI 子系统（main.rs 的 windows_subsystem = "windows"），启动不再附带命令行窗口；
   桌面 UPX 便携包 PE Subsystem 验证为 Windows GUI（2）。
 

@@ -8,7 +8,7 @@ use egui::MouseWheelUnit;
 use egui::Shape;
 use egui::Widget;
 use egui::{Align2, Painter, Pos2, Rect, Response, Stroke, Vec2};
-use egui::{CornerRadius, Key};
+use egui::{CornerRadius, EventFilter, Key};
 use egui::{Id, PointerButton};
 
 use crate::backend::BackendCommand;
@@ -139,6 +139,20 @@ impl<'a> TerminalView<'a> {
             state.preedit.clear();
             return self;
         }
+        // The terminal owns Tab, arrows and Escape while focused: otherwise egui
+        // moves keyboard focus between widgets/menus instead of sending the key
+        // to the shell (breaking Tab completion and terminal key sequences).
+        layout.ctx.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                layout.id,
+                EventFilter {
+                    tab: true,
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    escape: true,
+                },
+            );
+        });
         let pointer_inside = layout.contains_pointer();
 
         let modifiers = layout.ctx.input(|i| i.modifiers);

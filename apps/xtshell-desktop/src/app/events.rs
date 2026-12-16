@@ -221,19 +221,12 @@ impl XtShellApp {
                     }
                 }
                 CoreEvent::ZmodemAskDir { session_id } => {
-                    let dir = self
-                        .core
-                        .data_dir
-                        .join("downloads")
-                        .to_string_lossy()
-                        .into_owned();
-                    self.zmodem_prompts.push(ZmodemPrompt::AskDir { session_id, dir });
+                    // Remote sz: choose the save Directory directly with the native picker.
+                    self.choose_zmodem_receive_dir(session_id);
                 }
                 CoreEvent::ZmodemAskFiles { session_id } => {
-                    self.zmodem_prompts.push(ZmodemPrompt::AskFiles {
-                        session_id,
-                        paths: String::new(),
-                    });
+                    // Remote rz: choose local files directly with the native picker.
+                    self.choose_zmodem_send_files(session_id);
                 }
                 CoreEvent::ZmodemRequest { session_id } => {
                     self.zmodem_prompts.push(ZmodemPrompt::Request { session_id });
