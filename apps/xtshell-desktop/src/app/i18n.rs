@@ -210,6 +210,7 @@ fn table(zh: &str) -> Option<(&'static str, &'static str)> {
         "认证方式" => Some(("認證方式", "Authentication")),
         "私钥" => Some(("私鑰", "Private key")),
         "私钥路径" => Some(("私鑰路徑", "Private key path")),
+        "选择私钥文件" => Some(("選擇私鑰文件", "Choose Private Key File")),
         "私钥口令" => Some(("私鑰口令", "Key passphrase")),
         "串口" => Some(("串口", "Serial port")),
         "未检测到串口" => Some(("未檢測到串口", "No serial ports detected")),

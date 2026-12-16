@@ -144,23 +144,23 @@ impl XtShellApp {
                                         ui.label("");
                                         ui.end_row();
                                         for (index, forward) in form.forwards.iter_mut().enumerate() {
-                                            ui.add(
+                                            ui.add_sized(
+                                                egui::vec2(160.0, 24.0),
                                                 egui::TextEdit::singleline(&mut forward.local_addr)
-                                                    .hint_text("127.0.0.1")
-                                                    .desired_width(100.0),
+                                                    .hint_text("127.0.0.1"),
                                             );
-                                            ui.add(
-                                                egui::TextEdit::singleline(&mut forward.local_port)
-                                                    .desired_width(55.0),
+                                            ui.add_sized(
+                                                egui::vec2(60.0, 24.0),
+                                                egui::TextEdit::singleline(&mut forward.local_port),
                                             );
-                                            ui.add(
+                                            ui.add_sized(
+                                                egui::vec2(160.0, 24.0),
                                                 egui::TextEdit::singleline(&mut forward.remote_addr)
-                                                    .hint_text("127.0.0.1")
-                                                    .desired_width(100.0),
+                                                    .hint_text("127.0.0.1"),
                                             );
-                                            ui.add(
-                                                egui::TextEdit::singleline(&mut forward.remote_port)
-                                                    .desired_width(55.0),
+                                            ui.add_sized(
+                                                egui::vec2(60.0, 24.0),
+                                                egui::TextEdit::singleline(&mut forward.remote_port),
                                             );
                                             if dialog_square_button(ui, "✕")
                                                 .on_hover_text(tr("删除"))
@@ -270,14 +270,30 @@ impl XtShellApp {
                                                 ui.end_row();
                                                 if form.auth_mode == "key" {
                                                     ui.label(tr("私钥路径"));
-                                                    ui.add(
-                                                        egui::TextEdit::singleline(
-                                                            &mut form.private_key,
-                                                        )
-                                                        .hint_text(
-                                                            "C:\\Users\\you\\.ssh\\id_rsa",
-                                                        ),
-                                                    );
+                                                    ui.horizontal(|ui| {
+                                                        ui.add(
+                                                            egui::TextEdit::singleline(
+                                                                &mut form.private_key,
+                                                            )
+                                                            .hint_text(
+                                                                "C:\\Users\\you\\.ssh\\id_rsa",
+                                                            )
+                                                            .desired_width(280.0),
+                                                        );
+                                                        if dialog_compact_button(ui, "…", true)
+                                                            .on_hover_text(tr("选择私钥文件"))
+                                                            .clicked()
+                                                        {
+                                                            if let Some(path) = rfd::FileDialog::new()
+                                                                .set_title(tr("选择私钥文件"))
+                                                                .pick_file()
+                                                            {
+                                                                form.private_key = path
+                                                                    .to_string_lossy()
+                                                                    .into_owned();
+                                                            }
+                                                        }
+                                                    });
                                                     ui.end_row();
                                                     ui.label(tr("私钥口令"));
                                                     ui.add(
