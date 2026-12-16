@@ -203,6 +203,7 @@ pub struct XtShellApp {
     sidebar_width: f32,
     expanded_folders: HashSet<String>,
     sidebar_edit: Option<SidebarEdit>,
+    tab_rename: Option<TabRenameState>,
     defaults: TerminalDefaults,
     toolbar_icons: ToolbarIcons,
     loaded_terminal_fonts: HashSet<String>,
@@ -287,6 +288,13 @@ struct EguiEventSink {
 enum SidebarTab {
     Sessions,
     Sftp,
+}
+
+struct TabRenameState {
+    session_id: String,
+    value: String,
+    focus_pending: bool,
+    error: String,
 }
 
 struct SidebarEdit {
@@ -1052,6 +1060,7 @@ impl XtShellApp {
             sidebar_width: 204.0,
             expanded_folders: HashSet::new(),
             sidebar_edit: None,
+            tab_rename: None,
             defaults: TerminalDefaults {
                 font_family: settings.font_family.clone(),
                 font_size: settings.font_size,

@@ -1,4 +1,5 @@
 use super::*;
+use super::theme::{dialog_button, dialog_footer};
 
 impl XtShellApp {
     pub(super) fn push_tab(
@@ -283,11 +284,123 @@ impl XtShellApp {
         self.close_tab(index);
     }
 
+    pub(super) fn clone_tab(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(source) = self.tabs.get(index) else {
+            return;
+        };
+        let source_session_id = source.session_id.clone();
+        let title = source.title.clone();
+        let protocol = source.protocol.clone();
+        let profile_id = source.profile_id.clone();
+        let encoding = source.encoding.clone();
+        let font_family = source.font_family.clone();
+        let font_size = source.font_size;
+        let color_scheme = source.color_scheme.clone();
+        let config = self.rt.block_on(async {
+            let mgr = self.mgr.clone();
+            let guard = mgr.lock().await;
+            guard.get(&source_session_id).map(|session| session.config.clone())
+        });
+        let config = match config {
+            Ok(config) => config,
+            Err(err) => {
+                self.status = tf(
+                    "克隆会话失败: {err}",
+                    &[("err", (err).to_string())],
+                );
+                return;
+            }
+        };
+        let new_session_id = self.rt.block_on(xtshell_core::connector::create_session(
+            self.core.clone(),
+            self.mgr.clone(),
+            config,
+        ));
+        log::info!("cloned session {source_session_id} -> {new_session_id}");
+        self.push_tab(ctx, new_session_id, title, &protocol);
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.profile_id = profile_id;
+            tab.set_encoding(&encoding);
+            tab.font_family = font_family;
+            tab.font_size = font_size;
+            tab.color_scheme = color_scheme;
+        }
+        self.status.clear();
+    }
+
+    pub(super) fn show_tab_rename_dialog(&mut self, ctx: &egui::Context) {
+        let Some(mut state) = self.tab_rename.take() else {
+            return;
+        };
+        let mut open = true;
+        let mut confirm = false;
+        let mut cancel = false;
+        egui::Window::new(tr("重命名会话"))
+            .collapsible(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .resizable(false)
+            .default_width(340.0)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                ui.label(tr("会话名称"));
+                let response = ui.add(egui::TextEdit::singleline(&mut state.value));
+                if state.focus_pending {
+                    response.request_focus();
+                    state.focus_pending = false;
+                }
+                if !state.error.is_empty() {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 120, 120),
+                        &state.error,
+                    );
+                }
+                let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                if enter {
+                    confirm = true;
+                }
+                if escape {
+                    cancel = true;
+                }
+                dialog_footer(ui, |ui| {
+                    if dialog_button(ui, tr("确定"), true, true).clicked() {
+                        confirm = true;
+                    }
+                    if dialog_button(ui, tr("取消"), false, true).clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+        if confirm {
+            let value = state.value.trim().to_string();
+            if value.is_empty() {
+                state.error = tr("名称不能为空").to_string();
+                state.focus_pending = true;
+                self.tab_rename = Some(state);
+            } else if let Some(tab) = self
+                .tabs
+                .iter_mut()
+                .find(|tab| tab.session_id == state.session_id)
+            {
+                tab.title = value;
+            }
+        } else if open && !cancel {
+            self.tab_rename = Some(state);
+        }
+    }
+
     pub(super) fn close_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
         }
         let tab = self.tabs.remove(index);
+        if self
+            .tab_rename
+            .as_ref()
+            .is_some_and(|state| state.session_id == tab.session_id)
+        {
+            self.tab_rename = None;
+        }
         if index < self.active {
             self.active -= 1;
         } else if self.active >= self.tabs.len() {

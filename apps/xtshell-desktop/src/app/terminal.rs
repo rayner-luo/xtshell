@@ -1,4 +1,5 @@
 use super::*;
+use super::menu::{context_menu_row, menu_popup_style};
 use super::theme::{
     network_state_color, network_state_label, terminal_font_family, terminal_theme_for,
     TAB_BAR_HEIGHT,
@@ -45,6 +46,9 @@ impl XtShellApp {
         let loaded_terminal_fonts = self.loaded_terminal_fonts.clone();
         let mut select_tab: Option<usize> = None;
         let mut close_tab: Option<usize> = None;
+        let mut rename_tab: Option<usize> = None;
+        let mut clone_tab: Option<usize> = None;
+        let ctx = ui.ctx().clone();
         let mut focus_terminal = self.focus_terminal;
         self.focus_terminal = false;
         egui::CentralPanel::default()
@@ -105,6 +109,21 @@ impl XtShellApp {
                                 if title_response.clicked() {
                                     select_tab = Some(index);
                                 }
+                                title_response.context_menu(|ui| {
+                                    menu_popup_style(ui);
+                                    if context_menu_row(ui, "✏", tr("重命名"), false) {
+                                        rename_tab = Some(index);
+                                        ui.close();
+                                    }
+                                    if context_menu_row(ui, "📋", tr("克隆会话"), false) {
+                                        clone_tab = Some(index);
+                                        ui.close();
+                                    }
+                                    if context_menu_row(ui, "✖", tr("关闭会话"), false) {
+                                        close_tab = Some(index);
+                                        ui.close();
+                                    }
+                                });
                                 if terminal_tab_close_button(ui, tr("关闭")) {
                                     close_tab = Some(index);
                                 }
@@ -165,6 +184,19 @@ impl XtShellApp {
             self.active = index;
             self.focus_terminal = true;
         }
+        if let Some(index) = rename_tab {
+            if let Some(tab) = self.tabs.get(index) {
+                self.tab_rename = Some(TabRenameState {
+                    session_id: tab.session_id.clone(),
+                    value: tab.title.clone(),
+                    focus_pending: true,
+                    error: String::new(),
+                });
+            }
+        }
+        if let Some(index) = clone_tab {
+            self.clone_tab(&ctx, index);
+        }
         if let Some(index) = close_tab {
             self.close_tab(index);
         }
@@ -213,5 +245,6 @@ impl XtShellApp {
                 }
             });
         });
+        self.show_tab_rename_dialog(&ctx);
     }
 }

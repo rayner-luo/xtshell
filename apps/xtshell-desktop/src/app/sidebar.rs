@@ -223,6 +223,7 @@ impl XtShellApp {
         let mut expanded = std::mem::take(&mut self.expanded_folders);
         let mut sidebar_tab = self.sidebar_tab;
         let mut sidebar_collapsed = self.sidebar_collapsed;
+        let mut sftp_connect_requested = false;
         if active_protocol != "ssh" && sidebar_tab == SidebarTab::Sftp {
             sidebar_tab = SidebarTab::Sessions;
         }
@@ -273,6 +274,9 @@ impl XtShellApp {
                 ) {
                     sidebar_tab = SidebarTab::Sftp;
                     sidebar_collapsed = false;
+                    if active_protocol == "ssh" {
+                        sftp_connect_requested = true;
+                    }
                 }
             });
         if !sidebar_collapsed {
@@ -456,6 +460,20 @@ impl XtShellApp {
         }
         if let Some(action) = profile_action {
             self.handle_profile_action(ctx, action);
+        }
+        if sftp_connect_requested {
+            if let Some(tab) = self.tabs.get(self.active) {
+                if tab.protocol == "ssh" {
+                    let active_sid = tab.session_id.clone();
+                    let needs_open = match &self.sftp {
+                        Some(panel) => panel.session_id != active_sid,
+                        None => true,
+                    };
+                    if needs_open {
+                        self.open_sftp();
+                    }
+                }
+            }
         }
     }
 }
