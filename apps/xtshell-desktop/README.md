@@ -36,6 +36,9 @@ cargo run --bin xtshell2
 
 当前已在 2.0 上验证/实现:
 
+- Windows 构建使用 GUI 子系统（main.rs 的 windows_subsystem = "windows"），启动不再附带命令行窗口；
+  桌面 UPX 便携包 PE Subsystem 验证为 Windows GUI（2）。
+
 - 左侧常驻竖向标签轨：标签轨在收起/展开两种状态下都显示，不随内容隐藏；自上而下依次为「«/»」收缩按钮、
   「会话」、「SFTP」；标签图标和文字均向左旋转 90°（egui TextShape angle = -π/2，居中锚点），文字在上、图标在下；
   点击会话/SFTP 会切换并展开面板，收起按钮切换「«/»」。标签轨宽 44px、内容 panel 默认宽 204px，
