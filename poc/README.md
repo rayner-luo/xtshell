@@ -43,14 +43,14 @@ Verified in this POC:
   composition text to the SSH session (mock server received `ABC` + CR).
 - Profile launch via core `launch_from_profile` (visual check: a saved local profile opens a second tab).
 - Profile/sidebar tree (1.0 SessionSidebar): the left sidebar has a 会话/SFTP panel strip (the SFTP tab is
-  enabled only for an active SSH session; the top `SFTP…` button connects and switches to it). The sessions tab
+  enabled only for an active SSH session; the toolbar SFTP icon / 工具→SFTP connects and switches to it). The sessions tab
   shows a folder/profile tree sorted by name, with expand/collapse carets, child counts, folder context menu
   (新建连接/新建目录/重命名/删除), profile context menu (连接/编辑/重命名/删除), double-click folder name to
   inline-rename, double-click profile to connect, and a root/empty-area context menu (新建连接/新建目录).
   New connections opened from a folder are saved into that folder. Folders/profiles can be dragged onto a
   folder row or the root blank area to move them (egui DnD payload, wired to core move_folder/move_session).
   The sidebar `«` button collapses it to a 26px vertical 会话 strip; clicking the strip expands it, and opening
-  SFTP via the top button expands the sidebar. The old 会话档案 dialog and `档案…` top button were removed. The
+  SFTP via the toolbar expands the sidebar. The old 会话档案 dialog and `档案…` top button were removed. The
   SFTP panel moved from a right drawer into the sidebar SFTP tab. Verified visually on Windows with seeded
   folders/profiles (Work count 2, Root SSH); drag/drop and collapse clicks were compile-checked, not automated.
 - Profile editor dialog: opened from the sidebar (`新建连接`/`新建目录` or profile `编辑`); the form covers name,
@@ -63,10 +63,30 @@ Verified in this POC:
   bits/stop bits/parity, encoding/font/color are ComboBox dropdowns; SSH auth mode is a 密码/私钥 segment toggle
   with conditional fields; remember-password is a checkbox with the 1.0 wording; local Shell/args are inputs
   with 浏览…/清除 buttons (native file picker via rfd); SOCKS5 is a checkbox + port; port forwarding is a table
-  with + 添加/✕. New-profile defaults match 1.0 (ssh, remember-password off, utf-8, dark, 13px). The top-bar
-  `新建…` action opens the same 1.0-style dialog for any protocol (ssh/telnet/serial/local), connects with the
+  with + 添加/✕. New-profile defaults match 1.0 (ssh, remember-password off, utf-8, dark, 13px). The
+  `新建` menu/toolbar action opens the same 1.0-style dialog for any protocol (ssh/telnet/serial/local), connects with the
   submitted config and saves the profile like 1.0; the previous compact manual SSH dialog was removed. Verified
   visually on Windows and the hook-created SSH session/profile were checked via logs and sessions.yaml.
+- 1.0 MenuBar/Toolbar and terminal tab bar: 文件/编辑/会话/设置/工具/帮助 menus with the 1.0 item set
+  (新建, 退出, 复制, 粘贴, 断开, 重连, 日志, 字体, 编码, 配色, 主题→深色/浅色, 默认设置, SFTP, MCP, 关于);
+  compact glyph icon buttons with the 1.0 hover titles; tabs show state icons (✓/◌/✗) and a per-tab close button;
+  Ctrl+N opens 新建会话; About/MCP/启动日志 dialogs and light/dark app theme switching are wired. Added
+  encoding/font/color/defaults dialogs (see below); verified main window and font/defaults dialogs via Windows
+  screenshots.
+- Session appearance/encoding/log/clipboard: per-tab font family/size, color scheme and encoding overrides;
+  profile-launched tabs inherit and persist changes back to their profile (updates via ProfileStore);
+  encoding uses encoding_rs decoding for GBK/GB18030/Big5/Latin-1; color schemes map to terminal palettes
+  (dark/light/solarized-dark/solarized-light) with system fonts loaded as named egui families when available
+  (Consolas/Courier New/DejaVu etc.; unavailable fonts fall back to monospace). Fonts/encoding/配色 dialogs
+  follow 1.0 layout (font dialog saves to profile-only; encoding applies to current session; appearance saves to
+  profile); 默认设置 dialog covers font/size/encoding/color/local Shell+args and updates the active session's
+  encoding and profile appearance. 断开 closes the active tab; 重连 is enabled for closed tabs and uses core
+  `take_closed` with a short race retry, preserving title/protocol/profile/appearance; 复制/粘贴 use the
+  terminal selection and system clipboard (arboard); session 日志 starts/stops core logs via a native save
+  dialog.
+- Core robustness fix: the closed-signal callback no longer calls `tokio::spawn` unconditionally; when the
+  local PTY waiter thread closes a session outside a Tokio runtime it falls back to a tiny current-thread
+  runtime before `mark_closed`, avoiding a panic. Core tests: 77 pass.
 - Credential re-entry: a profile launched without a stored credential raises `SSH 认证失败` with the profile name
   and error; entering the password and pressing 重试 opens a new connected SSH tab (mock server logged auth ok,
   PTY and window-change; tab titled `SSH 档案 <name>`).
@@ -89,13 +109,12 @@ Verified in this POC:
 
 Not yet done / remaining:
 
-- UI interaction parity remaining: the 1.0 top MenuBar/Toolbar icon set, encoding/font/color session dialogs,
-  and disconnect/reconnect session actions are not ported yet; SFTP upload/download native file dialogs were not
-  automated; sidebar DnD/collapse and SFTP-tab layout were compile-checked but not click-automated.
-- ZMODEM send-direction / conflict-resolution / cancelled-transfer end-to-end tests.
-- Manual host-key prompt accept/reject button test (auto-accept path verified).
-- Linux fcitx/ibus IME verification; Windows clipboard copy/paste automation; release throughput benchmarks;
-  wgpu vs glow comparison.
+- Verification still pending: SFTP upload/download native dialog click automation; sidebar DnD/collapse,
+  SFTP-tab layout, disconnect/reconnect and clipboard UI click-throughs; ZMODEM send-direction /
+  conflict-resolution / cancelled-transfer end-to-end tests; manual host-key accept/reject button test;
+  Linux fcitx/ibus IME; Windows clipboard copy/paste automation; release throughput benchmarks; wgpu vs glow
+  comparison.
+- POC 默认设置目前仅保存在内存中，重启后回到内置值（1.0 使用 localStorage 持久化）。
 
 ## Layout
 

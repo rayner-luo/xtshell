@@ -11,5 +11,8 @@ env_logger = "0.11"
 log = "0.4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
+encoding_rs = "0.8"
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+chrono = "0.4"
 xtshell-core = { path = "../../crates/xtshell-core" }
 xtshell-terminal = { path = "../xtshell-terminal" }

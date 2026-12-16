@@ -13,7 +13,69 @@ use xtshell_core::protocol::ssh::HostKeyPrompt;
 use xtshell_core::runtime::CoreRuntime;
 use xtshell_core::session::manager::{SessionConfig, SessionManager, SharedManager};
 use xtshell_core::sftp::SftpEntryDto;
-use xtshell_terminal::{PtyEvent, TerminalBackend, TerminalFont, TerminalTheme, TerminalView};
+use xtshell_terminal::{
+    ColorPalette, FontSettings, PtyEvent, TerminalBackend, TerminalFont, TerminalTheme,
+    TerminalView,
+};
+
+
+#[derive(Clone)]
+struct TerminalDefaults {
+    font_family: String,
+    font_size: u16,
+    encoding: String,
+    color_scheme: String,
+    local_shell: String,
+    local_shell_args: String,
+}
+
+impl TerminalDefaults {
+    fn new() -> Self {
+        Self {
+            font_family: FONT_OPTIONS[0].0.to_string(),
+            font_size: 13,
+            encoding: "utf-8".to_string(),
+            color_scheme: "dark".to_string(),
+            local_shell: String::new(),
+            local_shell_args: String::new(),
+        }
+    }
+}
+
+struct FontDialogState {
+    font_family: String,
+    font_size: String,
+}
+
+struct DefaultsDialogState {
+    font_family: String,
+    font_size: String,
+    encoding: String,
+    color_scheme: String,
+    local_shell: String,
+    local_shell_args: String,
+}
+
+#[derive(Clone, Copy)]
+enum AppAction {
+    New,
+    Exit,
+    Copy,
+    Paste,
+    Disconnect,
+    Reconnect,
+    FontSettings,
+    EncodingSettings,
+    AppearanceSettings,
+    DefaultSettings,
+    ThemeDark,
+    ThemeLight,
+    Sftp,
+    Mcp,
+    About,
+    AppLog,
+    ToggleSessionLog,
+}
 
 pub struct PocApp {
     rt: tokio::runtime::Runtime,
@@ -34,6 +96,16 @@ pub struct PocApp {
     sidebar_collapsed: bool,
     expanded_folders: HashSet<String>,
     sidebar_edit: Option<SidebarEdit>,
+    defaults: TerminalDefaults,
+    loaded_terminal_fonts: HashSet<String>,
+    app_theme: String,
+    font_dialog: Option<FontDialogState>,
+    encoding_dialog: Option<String>,
+    appearance_dialog: Option<String>,
+    defaults_dialog: Option<DefaultsDialogState>,
+    about_dialog: bool,
+    mcp_dialog: bool,
+    log_dialog: bool,
     profile_form: Option<ProfileForm>,
     auth_retry: Option<AuthRetry>,
     hostkey_prompts: Vec<HostKeyPrompt>,
@@ -768,6 +840,16 @@ struct Tab {
     session_id: String,
     protocol: String,
     title: String,
+    profile_id: Option<String>,
+    encoding: String,
+    font_family: Option<String>,
+    font_size: Option<u16>,
+    color_scheme: Option<String>,
+    decoder: Option<encoding_rs::Decoder>,
+    connected: bool,
+    closed: bool,
+    recording: bool,
+    log_path: Option<String>,
     backend: TerminalBackend,
     input_rx: Receiver<Vec<u8>>,
     event_rx: Receiver<PtyEvent>,
@@ -778,6 +860,37 @@ struct Tab {
 }
 
 impl Tab {
+    fn set_encoding(&mut self, encoding: &str) {
+        self.encoding = encoding.to_string();
+        self.decoder = decoder_for_encoding(encoding);
+    }
+
+    fn decode_output(&mut self, data: &[u8]) -> Vec<u8> {
+        if self.encoding == "utf-8" {
+            return data.to_vec();
+        }
+        let Some(decoder) = self.decoder.as_mut() else {
+            return data.to_vec();
+        };
+        let mut decoded = String::new();
+        let _ = decoder.decode_to_string(data, &mut decoded, false);
+        decoded.into_bytes()
+    }
+
+    fn apply_profile_view(&mut self, view: &ProfileSessionView) {
+        let appearance = view.terminal_appearance.as_ref();
+        if let Some(encoding) = view
+            .encoding
+            .clone()
+            .or_else(|| appearance.and_then(|appearance| appearance.encoding.clone()))
+        {
+            self.set_encoding(&encoding);
+        }
+        self.font_family = appearance.and_then(|appearance| appearance.font_family.clone());
+        self.font_size = appearance.and_then(|appearance| appearance.font_size);
+        self.color_scheme = appearance.and_then(|appearance| appearance.color_scheme.clone());
+    }
+
     fn pump(&mut self, req_tx: &UnboundedSender<UiRequest>) {
         let mut data = Vec::new();
         while let Ok(chunk) = self.input_rx.try_recv() {
@@ -812,13 +925,14 @@ impl Tab {
 
 impl PocApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        install_fonts(&cc.egui_ctx);
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        let loaded_terminal_fonts = install_fonts(&cc.egui_ctx);
+        cc.egui_ctx.set_visuals(egui::Visuals::light());
 
         let data_dir = poc_data_dir();
         if let Err(err) = std::fs::create_dir_all(&data_dir) {
             log::warn!("创建 POC 数据目录失败 {}: {err}", data_dir.display());
         }
+        xtshell_core::applog::init(&data_dir);
         log::info!("POC 数据目录: {}", data_dir.display());
 
         let rt = tokio::runtime::Builder::new_multi_thread()
@@ -893,6 +1007,16 @@ impl PocApp {
             sidebar_collapsed: false,
             expanded_folders: HashSet::new(),
             sidebar_edit: None,
+            defaults: TerminalDefaults::new(),
+            loaded_terminal_fonts,
+            app_theme: "light".to_string(),
+            font_dialog: None,
+            encoding_dialog: None,
+            appearance_dialog: None,
+            defaults_dialog: None,
+            about_dialog: false,
+            mcp_dialog: false,
+            log_dialog: false,
             profile_form: None,
             auth_retry: None,
             hostkey_prompts: Vec::new(),
@@ -912,7 +1036,43 @@ impl PocApp {
             app.profile_form = Some(ProfileForm::new());
         }
         if std::env::var("POC_NEW_SESSION_FORM").is_ok() {
-            app.profile_form = Some(ProfileForm::new_connect());
+            let form = app.new_connect_form(None);
+            app.profile_form = Some(form);
+        }
+        if let Ok(dialog) = std::env::var("POC_OPEN_DIALOG") {
+            match dialog.trim() {
+                "font" => {
+                    app.font_dialog = Some(FontDialogState {
+                        font_family: app.defaults.font_family.clone(),
+                        font_size: app.defaults.font_size.to_string(),
+                    });
+                }
+                "encoding" => {
+                    app.encoding_dialog = Some(app.defaults.encoding.clone());
+                }
+                "appearance" => {
+                    app.appearance_dialog = Some(app.defaults.color_scheme.clone());
+                }
+                "defaults" => {
+                    let state = DefaultsDialogState {
+                        font_family: app.defaults.font_family.clone(),
+                        font_size: app.defaults.font_size.to_string(),
+                        encoding: app.defaults.encoding.clone(),
+                        color_scheme: app.defaults.color_scheme.clone(),
+                        local_shell: app.defaults.local_shell.clone(),
+                        local_shell_args: app.defaults.local_shell_args.clone(),
+                    };
+                    app.defaults_dialog = Some(state);
+                }
+                "about" => app.about_dialog = true,
+                "mcp" => app.mcp_dialog = true,
+                "log" => app.log_dialog = true,
+                "new" => {
+                    let form = app.new_connect_form(None);
+                    app.profile_form = Some(form);
+                }
+                _ => {}
+            }
         }
         // POC automation hook: pre-connect one SSH tab when env vars are set.
         if let Ok(host) = std::env::var("POC_SSH_HOST") {
@@ -944,10 +1104,22 @@ impl PocApp {
         let (term_input_tx, term_input_rx) = mpsc::channel::<Vec<u8>>();
         let (event_tx, event_rx) = mpsc::channel::<PtyEvent>();
         let backend = TerminalBackend::new(ui_id, ctx.clone(), term_input_tx, event_tx);
+        let encoding = self.defaults.encoding.clone();
+        let decoder = decoder_for_encoding(&encoding);
         self.tabs.push(Tab {
             session_id,
             protocol: protocol.to_string(),
             title,
+            profile_id: None,
+            encoding,
+            font_family: None,
+            font_size: None,
+            color_scheme: None,
+            decoder,
+            connected: false,
+            closed: false,
+            recording: false,
+            log_path: None,
             backend,
             input_rx: term_input_rx,
             event_rx,
@@ -962,8 +1134,24 @@ impl PocApp {
     fn add_local_tab(&mut self, ctx: &egui::Context) {
         self.local_count += 1;
         let title = format!("本地 Shell {}", self.local_count);
+        let shell = if self.defaults.local_shell.trim().is_empty() {
+            None
+        } else {
+            Some(self.defaults.local_shell.clone())
+        };
+        let shell_args = shell
+            .as_ref()
+            .and_then(|_| {
+                if self.defaults.local_shell_args.trim().is_empty() {
+                    None
+                } else {
+                    Some(self.defaults.local_shell_args.clone())
+                }
+            });
         let config = SessionConfig {
             protocol: "local".to_string(),
+            shell,
+            shell_args,
             ..Default::default()
         };
         let session_id = self.rt.block_on(xtshell_core::connector::create_session(
@@ -1053,11 +1241,26 @@ impl PocApp {
         ));
         log::info!("created {} session {session_id}", req.protocol);
         self.push_tab(ctx, session_id, title, &req.protocol);
+        if let Some(tab) = self.tabs.last_mut() {
+            if let Some(encoding) = req.encoding.as_deref() {
+                tab.set_encoding(encoding);
+            }
+            if let Some(appearance) = req.terminal_appearance.as_ref() {
+                tab.font_family = appearance.font_family.clone();
+                tab.font_size = appearance.font_size;
+                tab.color_scheme = appearance.color_scheme.clone();
+            }
+        }
         self.status.clear();
     }
 
     fn add_profile_tab(&mut self, ctx: &egui::Context, profile_id: String, title: String) {
-        let protocol = self.profile_protocol_by_id(&profile_id);
+        let profile_id_for_tab = profile_id.clone();
+        let profile_view = self.profile_view_by_id(&profile_id);
+        let protocol = profile_view
+            .as_ref()
+            .map(|profile| profile.protocol.clone())
+            .unwrap_or_default();
         let result = self.rt.block_on(xtshell_core::connector::launch_from_profile(
             self.core.clone(),
             self.profiles.clone(),
@@ -1071,6 +1274,12 @@ impl PocApp {
             Ok(session_id) => {
                 log::info!("launched profile session {session_id} ({title})");
                 self.push_tab(ctx, session_id, title, &protocol);
+                if let Some(view) = profile_view.as_ref() {
+                    if let Some(tab) = self.tabs.last_mut() {
+                        tab.profile_id = Some(profile_id_for_tab);
+                        tab.apply_profile_view(view);
+                    }
+                }
                 self.status.clear();
             }
             Err(err) => {
@@ -1080,16 +1289,17 @@ impl PocApp {
         }
     }
 
-    fn profile_protocol_by_id(&self, id: &str) -> String {
+    fn profile_view_by_id(&self, id: &str) -> Option<ProfileSessionView> {
         let profiles = self.profiles.clone();
         let wanted = id.to_string();
         self.rt.block_on(async move {
-            let tree = profiles.lock().await.tree();
-            tree.sessions
+            profiles
+                .lock()
+                .await
+                .tree()
+                .sessions
                 .into_iter()
-                .find(|p| p.id == wanted)
-                .map(|p| p.protocol)
-                .unwrap_or_default()
+                .find(|profile| profile.id == wanted)
         })
     }
 
@@ -1162,9 +1372,7 @@ impl PocApp {
                 self.profile_form = Some(ProfileForm::from_view(&profile));
             }
             ProfileTreeAction::NewConnection { folder } => {
-                let mut form = ProfileForm::new_connect();
-                form.folder = folder;
-                self.profile_form = Some(form);
+                self.profile_form = Some(self.new_connect_form(folder));
             }
             ProfileTreeAction::NewFolder { parent } => {
                 let profiles = self.profiles.clone();
@@ -1706,13 +1914,169 @@ impl PocApp {
         });
     }
 
+    fn new_connect_form(&self, folder: Option<String>) -> ProfileForm {
+        let mut form = ProfileForm::new_connect();
+        form.folder = folder;
+        form.shell = self.defaults.local_shell.clone();
+        form.shell_args = self.defaults.local_shell_args.clone();
+        form
+    }
+
+    fn active_tab_index(&self) -> Option<usize> {
+        if self.tabs.is_empty() {
+            None
+        } else {
+            Some(self.active.min(self.tabs.len() - 1))
+        }
+    }
+
+    fn update_profile(
+        &self,
+        profile_id: &str,
+        mutate: impl FnOnce(&mut SaveProfileRequest),
+    ) -> Result<(), String> {
+        let profiles = self.profiles.clone();
+        let id = profile_id.to_string();
+        self.rt.block_on(async move {
+            let mut store = profiles.lock().await;
+            let view = store
+                .tree()
+                .sessions
+                .into_iter()
+                .find(|profile| profile.id == id)
+                .ok_or_else(|| "档案不存在".to_string())?;
+            let mut req = ProfileForm::from_view(&view).to_request()?;
+            mutate(&mut req);
+            store
+                .upsert_session(req)
+                .map(|_| ())
+                .map_err(|err| err.to_string())
+        })
+    }
+
+    fn apply_font_dialog(&mut self, font_family: &str, font_size: u16) -> Result<(), String> {
+        let Some(index) = self.active_tab_index() else {
+            return Err("没有活动会话".to_string());
+        };
+        let profile_id = {
+            let tab = &mut self.tabs[index];
+            tab.font_family = Some(font_family.to_string());
+            tab.font_size = Some(font_size);
+            tab.profile_id.clone()
+        };
+        if let Some(profile_id) = profile_id {
+            self.update_profile(&profile_id, |req| {
+                let mut appearance = req.terminal_appearance.clone().unwrap_or_default();
+                appearance.font_family = Some(font_family.to_string());
+                appearance.font_size = Some(font_size);
+                req.terminal_appearance = Some(appearance);
+            })?;
+        }
+        Ok(())
+    }
+
+    fn apply_encoding_dialog(&mut self, encoding: &str) -> Result<(), String> {
+        let Some(index) = self.active_tab_index() else {
+            return Err("没有活动会话".to_string());
+        };
+        let profile_id = {
+            let tab = &mut self.tabs[index];
+            tab.set_encoding(encoding);
+            tab.profile_id.clone()
+        };
+        if let Some(profile_id) = profile_id {
+            let value = if encoding == "utf-8" {
+                None
+            } else {
+                Some(encoding.to_string())
+            };
+            self.update_profile(&profile_id, |req| {
+                req.encoding = value;
+            })?;
+        }
+        Ok(())
+    }
+
+    fn apply_appearance_dialog(&mut self, color_scheme: &str) -> Result<(), String> {
+        let Some(index) = self.active_tab_index() else {
+            return Err("没有活动会话".to_string());
+        };
+        let profile_id = {
+            let tab = &mut self.tabs[index];
+            tab.color_scheme = Some(color_scheme.to_string());
+            tab.profile_id.clone()
+        };
+        if let Some(profile_id) = profile_id {
+            self.update_profile(&profile_id, |req| {
+                let mut appearance = req.terminal_appearance.clone().unwrap_or_default();
+                appearance.color_scheme = Some(color_scheme.to_string());
+                req.terminal_appearance = Some(appearance);
+            })?;
+        }
+        Ok(())
+    }
+
+    fn apply_defaults_dialog(&mut self, dialog: &DefaultsDialogState) -> Result<(), String> {
+        let font_size = dialog
+            .font_size
+            .trim()
+            .parse::<u16>()
+            .unwrap_or(13)
+            .clamp(8, 32);
+        let shell = dialog.local_shell.trim().to_string();
+        let shell_args = if shell.is_empty() {
+            String::new()
+        } else {
+            dialog.local_shell_args.trim().to_string()
+        };
+        self.defaults = TerminalDefaults {
+            font_family: dialog.font_family.clone(),
+            font_size,
+            encoding: dialog.encoding.clone(),
+            color_scheme: dialog.color_scheme.clone(),
+            local_shell: shell,
+            local_shell_args: shell_args,
+        };
+        let encoding = self.defaults.encoding.clone();
+        if let Some(index) = self.active_tab_index() {
+            let profile_id = {
+                let tab = &mut self.tabs[index];
+                tab.set_encoding(&encoding);
+                tab.profile_id.clone()
+            };
+            if let Some(profile_id) = profile_id {
+                let appearance = TerminalAppearance {
+                    font_family: Some(self.defaults.font_family.clone()),
+                    font_size: Some(self.defaults.font_size),
+                    encoding: Some(self.defaults.encoding.clone()),
+                    color_scheme: Some(self.defaults.color_scheme.clone()),
+                };
+                self.update_profile(&profile_id, |req| {
+                    req.terminal_appearance = Some(appearance);
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     fn close_active_tab(&mut self) {
         if self.tabs.is_empty() {
             return;
         }
         let index = self.active.min(self.tabs.len() - 1);
+        self.close_tab(index);
+    }
+
+    fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
         let tab = self.tabs.remove(index);
-        self.active = self.active.min(self.tabs.len().saturating_sub(1));
+        if index < self.active {
+            self.active -= 1;
+        } else if self.active >= self.tabs.len() {
+            self.active = self.tabs.len().saturating_sub(1);
+        }
         self.hostkey_prompts.retain(|p| p.session_id != tab.session_id);
         let mgr = self.mgr.clone();
         let gate = self.core.host_key_gate.clone();
@@ -1735,13 +2099,174 @@ impl PocApp {
         });
     }
 
+    fn reconnect_active(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            self.status = "没有活动会话".to_string();
+            return;
+        };
+        if !tab.closed {
+            self.status = "当前会话未断开".to_string();
+            return;
+        }
+        let active_index = self.active.min(self.tabs.len() - 1);
+        let old_session_id = tab.session_id.clone();
+        let lookup_session_id = old_session_id.clone();
+        let title = tab.title.clone();
+        let protocol = tab.protocol.clone();
+        let profile_id = tab.profile_id.clone();
+        let encoding = tab.encoding.clone();
+        let font_family = tab.font_family.clone();
+        let font_size = tab.font_size;
+        let color_scheme = tab.color_scheme.clone();
+        let mgr = self.mgr.clone();
+        let config = self.rt.block_on(async move {
+            for _ in 0..20 {
+                let result = mgr.lock().await.take_closed(&lookup_session_id);
+                if result.is_ok() {
+                    return result;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            mgr.lock().await.take_closed(&lookup_session_id)
+        });
+        let config = match config {
+            Ok(config) => config,
+            Err(err) => {
+                self.status = format!("重连失败: {err}");
+                return;
+            }
+        };
+        let new_session_id = self.rt.block_on(xtshell_core::connector::create_session(
+            self.core.clone(),
+            self.mgr.clone(),
+            config,
+        ));
+        log::info!("reconnected session {old_session_id} -> {new_session_id}");
+        self.tabs.remove(active_index);
+        if active_index < self.active {
+            self.active -= 1;
+        } else if self.active >= self.tabs.len() {
+            self.active = self.tabs.len().saturating_sub(1);
+        }
+        self.push_tab(ctx, new_session_id, title, &protocol);
+        if let Some(tab) = self.tabs.last_mut() {
+            tab.profile_id = profile_id;
+            tab.set_encoding(&encoding);
+            tab.font_family = font_family;
+            tab.font_size = font_size;
+            tab.color_scheme = color_scheme;
+        }
+        self.status.clear();
+    }
+
+    fn toggle_session_log(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            self.status = "没有活动会话".to_string();
+            return;
+        };
+        let session_id = tab.session_id.clone();
+        if tab.recording {
+            let mgr = self.mgr.clone();
+            let task_session_id = session_id.clone();
+            let result = self.rt.block_on(async move {
+                let mut guard = mgr.lock().await;
+                guard.stop_log(&task_session_id)
+            });
+            match result {
+                Ok(path) => {
+                    if let Some(tab) = self
+                        .tabs
+                        .iter_mut()
+                        .find(|tab| tab.session_id == session_id)
+                    {
+                        tab.recording = false;
+                        tab.log_path = None;
+                    }
+                    self.status = format!("会话日志已保存: {path}");
+                }
+                Err(err) => self.status = format!("停止日志失败: {err}"),
+            }
+            return;
+        }
+        let default_name = format!("{}.txt", chrono::Local::now().format("%Y%m%d%H%M%S"));
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("保存会话日志")
+            .set_file_name(&default_name)
+            .add_filter("文本日志", &["txt", "log"])
+            .save_file()
+        else {
+            return;
+        };
+        let path_string = path.to_string_lossy().into_owned();
+        let mgr = self.mgr.clone();
+        let path_for_task = path_string.clone();
+        let task_session_id = session_id.clone();
+        let result = self.rt.block_on(async move {
+            let mut guard = mgr.lock().await;
+            guard.start_log(&task_session_id, &path_for_task)
+        });
+        match result {
+            Ok(saved) => {
+                if let Some(tab) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|tab| tab.session_id == session_id)
+                {
+                    tab.recording = true;
+                    tab.log_path = Some(saved.clone());
+                }
+                self.status = format!("记录会话日志: {saved}");
+            }
+            Err(err) => self.status = format!("开始记录日志失败: {err}"),
+        }
+    }
+
+    fn copy_selection(&mut self, ctx: &egui::Context) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let text = tab.backend.selectable_content();
+        if text.is_empty() {
+            self.status = "没有选中内容".to_string();
+            return;
+        }
+        ctx.copy_text(text);
+        self.status.clear();
+    }
+
+    fn paste_clipboard(&mut self) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let result = (|| -> Result<String, String> {
+            let mut clipboard = arboard::Clipboard::new().map_err(|err| err.to_string())?;
+            clipboard.get_text().map_err(|err| err.to_string())
+        })();
+        match result {
+            Ok(text) => {
+                if !text.is_empty() {
+                    let _ = self.req_tx.send(UiRequest::Input {
+                        session_id: tab.session_id.clone(),
+                        data: text.into_bytes(),
+                    });
+                    self.status.clear();
+                }
+            }
+            Err(err) => self.status = format!("读取剪贴板失败: {err}"),
+        }
+    }
+
     fn drain_events(&mut self) {
         let req_tx = self.req_tx.clone();
         while let Ok(event) = self.event_rx.try_recv() {
             match event {
                 CoreEvent::SessionOutput { session_id, data } => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
-                        tab.backend.feed(&data);
+                        if !tab.closed {
+                            tab.connected = true;
+                        }
+                        let decoded = tab.decode_output(&data);
+                        tab.backend.feed(&decoded);
                         if tab.resize_retry {
                             tab.resize_retry = false;
                             let _ = req_tx.send(UiRequest::Resize {
@@ -1755,6 +2280,8 @@ impl PocApp {
                 CoreEvent::SessionState { session_id, state } => {
                     if state == "closed" {
                         if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
+                            tab.closed = true;
+                            tab.connected = false;
                             tab.status = Some("连接已断开".to_string());
                         }
                     }
@@ -1876,80 +2403,295 @@ impl eframe::App for PocApp {
             self.active = self.active.min(self.tabs.len() - 1);
         }
 
-        let mut add_local = false;
-        let mut close_active = false;
-        let mut open_new = false;
-        let mut open_sftp = false;
-        let mut select_tab: Option<usize> = None;
+        let has_active = !self.tabs.is_empty();
+        let active_menu_protocol = self
+            .tabs
+            .get(self.active)
+            .map(|tab| tab.protocol.clone())
+            .unwrap_or_default();
+        let is_ssh_active = active_menu_protocol == "ssh";
+        let can_reconnect = self
+            .tabs
+            .get(self.active)
+            .map(|tab| tab.closed)
+            .unwrap_or(false);
+        let active_log_path = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.log_path.clone());
+        let mut app_action: Option<AppAction> = None;
 
-        egui::Panel::top("poc-tabs").show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (index, tab) in self.tabs.iter().enumerate() {
-                    if ui.selectable_label(self.active == index, &tab.title).clicked() {
-                        select_tab = Some(index);
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::N)) {
+            app_action = Some(AppAction::New);
+        }
+
+        egui::Panel::top("poc-menu").show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button("文件", |ui| {
+                    if ui.button("新建").clicked() {
+                        app_action = Some(AppAction::New);
+                        ui.close();
                     }
-                }
-                if ui.button(" + 本地 Shell").clicked() {
-                    add_local = true;
-                }
-                if ui.button("新建…").clicked() {
-                    open_new = true;
-                }
-                if ui.button("SFTP…").clicked() {
-                    open_sftp = true;
-                }
-                if ui.button("关闭当前").clicked() {
-                    close_active = true;
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("xtshell egui POC: core sessions / local PTY / SSH → external feed terminal");
-                if !self.status.is_empty() {
-                    ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &self.status);
-                }
-                if !self.zmodem_status.is_empty() {
-                    ui.colored_label(egui::Color32::from_rgb(120, 200, 255), &self.zmodem_status);
-                }
-                if let Some(tab) = self.tabs.get(self.active) {
-                    if let Some(status) = &tab.status {
-                        ui.colored_label(egui::Color32::from_rgb(255, 170, 80), status);
+                    let _ = ui.separator();
+                    if ui.button("退出").clicked() {
+                        app_action = Some(AppAction::Exit);
+                        ui.close();
                     }
-                }
+                });
+                ui.menu_button("编辑", |ui| {
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("复制"))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::Copy);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("粘贴"))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::Paste);
+                        ui.close();
+                    }
+                });
+                ui.menu_button("会话", |ui| {
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("断开"))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::Disconnect);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(can_reconnect, egui::Button::new("重连"))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::Reconnect);
+                        ui.close();
+                    }
+                    let log_label = if active_log_path.is_some() {
+                        "停止日志"
+                    } else {
+                        "日志"
+                    };
+                    if ui
+                        .add_enabled(has_active, egui::Button::new(log_label))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::ToggleSessionLog);
+                        ui.close();
+                    }
+                    let _ = ui.separator();
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("字体"))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::FontSettings);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("编码"))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::EncodingSettings);
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(has_active, egui::Button::new("配色"))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::AppearanceSettings);
+                        ui.close();
+                    }
+                });
+                ui.menu_button("设置", |ui| {
+                    ui.menu_button("主题", |ui| {
+                        let dark = self.app_theme == "dark";
+                        if ui.radio(dark, "深色").clicked() {
+                            app_action = Some(AppAction::ThemeDark);
+                            ui.close();
+                        }
+                        if ui.radio(!dark, "浅色").clicked() {
+                            app_action = Some(AppAction::ThemeLight);
+                            ui.close();
+                        }
+                    });
+                    if ui.button("默认设置").clicked() {
+                        app_action = Some(AppAction::DefaultSettings);
+                        ui.close();
+                    }
+                });
+                ui.menu_button("工具", |ui| {
+                    if ui
+                        .add_enabled(is_ssh_active, egui::Button::new("SFTP"))
+                        .clicked()
+                    {
+                        app_action = Some(AppAction::Sftp);
+                        ui.close();
+                    }
+                    if ui.button("MCP").clicked() {
+                        app_action = Some(AppAction::Mcp);
+                        ui.close();
+                    }
+                });
+                ui.menu_button("帮助", |ui| {
+                    if ui.button("关于").clicked() {
+                        app_action = Some(AppAction::About);
+                        ui.close();
+                    }
+                    if ui.button("日志").clicked() {
+                        app_action = Some(AppAction::AppLog);
+                        ui.close();
+                    }
+                });
             });
         });
 
-        if let Some(index) = select_tab {
-            self.active = index;
-            self.focus_terminal = true;
-        }
-        if add_local {
-            self.add_local_tab(&ctx);
-        }
-        if open_new {
-            self.profile_form = Some(ProfileForm::new_connect());
-        }
-        if close_active {
-            self.close_active_tab();
-        }
-        if open_sftp {
-            let active_protocol = self
-                .tabs
-                .get(self.active)
-                .map(|tab| tab.protocol.clone())
-                .unwrap_or_default();
-            if active_protocol == "ssh" {
-                self.sidebar_tab = SidebarTab::Sftp;
-                self.sidebar_collapsed = false;
-                let active_sid = self.tabs.get(self.active).map(|tab| tab.session_id.clone());
-                let needs_open = match (&self.sftp, active_sid) {
-                    (Some(panel), Some(sid)) => panel.session_id != sid,
-                    _ => true,
+        egui::Panel::top("poc-toolbar").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let icon = |ui: &mut egui::Ui,
+                            glyph: &str,
+                            tip: &str,
+                            enabled: bool|
+                 -> bool {
+                    ui.add_enabled(
+                        enabled,
+                        egui::Button::new(egui::RichText::new(glyph).size(15.0))
+                            .min_size(egui::vec2(30.0, 28.0)),
+                    )
+                    .on_hover_text(tip)
+                    .clicked()
                 };
-                if needs_open {
-                    self.open_sftp();
+                if icon(ui, "➕", "新建", true) {
+                    app_action = Some(AppAction::New);
                 }
-            } else {
-                self.status = "当前会话不支持 SFTP（仅 SSH）".to_string();
+                if icon(ui, "🔌", "断开", has_active) {
+                    app_action = Some(AppAction::Disconnect);
+                }
+                if icon(ui, "🔄", "重连", can_reconnect) {
+                    app_action = Some(AppAction::Reconnect);
+                }
+                ui.separator();
+                if icon(ui, "A", "会话字体设置", has_active) {
+                    app_action = Some(AppAction::FontSettings);
+                }
+                if icon(ui, "码", "输出编码（当前会话）", has_active) {
+                    app_action = Some(AppAction::EncodingSettings);
+                }
+                ui.separator();
+                if icon(ui, "📋", "复制选中内容", has_active) {
+                    app_action = Some(AppAction::Copy);
+                }
+                if icon(ui, "📥", "粘贴", has_active) {
+                    app_action = Some(AppAction::Paste);
+                }
+                ui.separator();
+                if icon(ui, "📁", "连接 SFTP", is_ssh_active) {
+                    app_action = Some(AppAction::Sftp);
+                }
+                if icon(ui, "🧩", "MCP 服务信息", true) {
+                    app_action = Some(AppAction::Mcp);
+                }
+                ui.separator();
+                let log_tip = match &active_log_path {
+                    Some(path) => format!("停止记录\n{path}"),
+                    None => "记录会话日志".to_string(),
+                };
+                if icon(ui, "📝", &log_tip, has_active) {
+                    app_action = Some(AppAction::ToggleSessionLog);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !self.status.is_empty() {
+                        ui.colored_label(egui::Color32::from_rgb(255, 120, 120), &self.status);
+                    }
+                    if !self.zmodem_status.is_empty() {
+                        ui.colored_label(egui::Color32::from_rgb(120, 200, 255), &self.zmodem_status);
+                    }
+                });
+            });
+        });
+
+        if let Some(action) = app_action {
+            match action {
+                AppAction::New => {
+                    self.profile_form = Some(self.new_connect_form(None));
+                }
+                AppAction::Exit => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                AppAction::Copy => self.copy_selection(&ctx),
+                AppAction::Paste => self.paste_clipboard(),
+                AppAction::Disconnect => self.close_active_tab(),
+                AppAction::Reconnect => self.reconnect_active(&ctx),
+                AppAction::FontSettings => {
+                    if let Some(index) = self.active_tab_index() {
+                        let tab = &self.tabs[index];
+                        self.font_dialog = Some(FontDialogState {
+                            font_family: tab
+                                .font_family
+                                .clone()
+                                .unwrap_or_else(|| self.defaults.font_family.clone()),
+                            font_size: tab
+                                .font_size
+                                .unwrap_or(self.defaults.font_size)
+                                .to_string(),
+                        });
+                    }
+                }
+                AppAction::EncodingSettings => {
+                    if let Some(index) = self.active_tab_index() {
+                        self.encoding_dialog = Some(self.tabs[index].encoding.clone());
+                    }
+                }
+                AppAction::AppearanceSettings => {
+                    if let Some(index) = self.active_tab_index() {
+                        self.appearance_dialog = Some(
+                            self.tabs[index]
+                                .color_scheme
+                                .clone()
+                                .unwrap_or_else(|| self.defaults.color_scheme.clone()),
+                        );
+                    }
+                }
+                AppAction::DefaultSettings => {
+                    self.defaults_dialog = Some(DefaultsDialogState {
+                        font_family: self.defaults.font_family.clone(),
+                        font_size: self.defaults.font_size.to_string(),
+                        encoding: self.defaults.encoding.clone(),
+                        color_scheme: self.defaults.color_scheme.clone(),
+                        local_shell: self.defaults.local_shell.clone(),
+                        local_shell_args: self.defaults.local_shell_args.clone(),
+                    });
+                }
+                AppAction::ThemeDark => {
+                    self.app_theme = "dark".to_string();
+                    ctx.set_visuals(egui::Visuals::dark());
+                }
+                AppAction::ThemeLight => {
+                    self.app_theme = "light".to_string();
+                    ctx.set_visuals(egui::Visuals::light());
+                }
+                AppAction::Sftp => {
+                    if is_ssh_active {
+                        self.sidebar_tab = SidebarTab::Sftp;
+                        self.sidebar_collapsed = false;
+                        let active_sid =
+                            self.tabs.get(self.active).map(|tab| tab.session_id.clone());
+                        let needs_open = match (&self.sftp, active_sid) {
+                            (Some(panel), Some(sid)) => panel.session_id != sid,
+                            _ => true,
+                        };
+                        if needs_open {
+                            self.open_sftp();
+                        }
+                    } else {
+                        self.status = "当前会话不支持 SFTP（仅 SSH）".to_string();
+                    }
+                }
+                AppAction::Mcp => self.mcp_dialog = true,
+                AppAction::About => self.about_dialog = true,
+                AppAction::AppLog => self.log_dialog = true,
+                AppAction::ToggleSessionLog => self.toggle_session_log(),
             }
         }
 
@@ -2192,21 +2934,58 @@ impl eframe::App for PocApp {
             self.handle_profile_action(&ctx, action);
         }
 
+        let defaults_font = self.defaults.font_family.clone();
+        let defaults_font_size = self.defaults.font_size;
+        let defaults_color_scheme = self.defaults.color_scheme.clone();
+        let loaded_terminal_fonts = self.loaded_terminal_fonts.clone();
+        let mut select_tab: Option<usize> = None;
+        let mut close_tab: Option<usize> = None;
         let mut focus_terminal = self.focus_terminal;
         self.focus_terminal = false;
         egui::CentralPanel::default().show(ui, |ui| {
             if self.tabs.is_empty() {
                 ui.centered_and_justified(|ui| {
-                    ui.label("没有会话，点击上方“+ 本地 Shell”或“新建…”");
+                    ui.label("⌨\n新建会话 (Ctrl+N)");
                 });
                 return;
             }
+            ui.horizontal(|ui| {
+                for (index, tab) in self.tabs.iter().enumerate() {
+                    let (state_icon, state_color) = if tab.closed {
+                        ("✗", egui::Color32::from_rgb(220, 90, 90))
+                    } else if tab.connected {
+                        ("✓", egui::Color32::from_rgb(80, 170, 100))
+                    } else {
+                        ("◌", ui.visuals().weak_text_color())
+                    };
+                    ui.colored_label(state_color, state_icon);
+                    if ui.selectable_label(self.active == index, &tab.title).clicked() {
+                        select_tab = Some(index);
+                    }
+                    if ui.small_button("✕").on_hover_text("关闭").clicked() {
+                        close_tab = Some(index);
+                    }
+                    ui.separator();
+                }
+            });
+            ui.separator();
             let active = self.active.min(self.tabs.len() - 1);
             if let Some(tab) = self.tabs.get_mut(active) {
+                let family_value = tab.font_family.as_deref().unwrap_or(&defaults_font);
+                let family = terminal_font_family(family_value, &loaded_terminal_fonts);
+                let font_size = tab.font_size.unwrap_or(defaults_font_size);
+                let font = TerminalFont::new(FontSettings {
+                    font_type: egui::FontId::new(font_size as f32, family),
+                });
+                let scheme = tab
+                    .color_scheme
+                    .as_deref()
+                    .unwrap_or(&defaults_color_scheme);
+                let theme = terminal_theme_for(scheme);
                 let terminal = TerminalView::new(ui, &mut tab.backend)
                     .set_focus(false)
-                    .set_font(TerminalFont::default())
-                    .set_theme(TerminalTheme::default());
+                    .set_font(font)
+                    .set_theme(theme);
                 let response = ui.add(terminal);
                 if response.clicked() || focus_terminal {
                     response.request_focus();
@@ -2215,6 +2994,13 @@ impl eframe::App for PocApp {
                 tab.resize_if_needed(&req_tx);
             }
         });
+        if let Some(index) = select_tab {
+            self.active = index;
+            self.focus_terminal = true;
+        }
+        if let Some(index) = close_tab {
+            self.close_tab(index);
+        }
 
         egui::Panel::bottom("poc-status").show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -2226,6 +3012,468 @@ impl eframe::App for PocApp {
                 }
             });
         });
+
+        let active_profile_id = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.profile_id.clone());
+        if let Some(mut dialog) = self.font_dialog.take() {
+            let mut open = true;
+            let mut save = false;
+            let can_save = active_profile_id.is_some();
+            egui::Window::new("会话字体设置")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    egui::Grid::new("poc-font-dialog-grid")
+                        .num_columns(2)
+                        .spacing([8.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("字体族");
+                            egui::ComboBox::from_id_salt("poc-font-dialog-family")
+                                .selected_text(option_label(
+                                    FONT_OPTIONS.as_slice(),
+                                    &dialog.font_family,
+                                ))
+                                .width(220.0)
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in FONT_OPTIONS {
+                                        ui.selectable_value(
+                                            &mut dialog.font_family,
+                                            value.to_string(),
+                                            label,
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+                            ui.label("字号");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut dialog.font_size)
+                                    .desired_width(80.0),
+                            );
+                            ui.end_row();
+                        });
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("rayner@debian:~$ hostname && uname -a")
+                                .monospace(),
+                        );
+                    });
+                    ui.label("只对当前会话生效。");
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add_enabled(
+                                can_save,
+                                egui::Button::new("保存")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
+                            .clicked()
+                        {
+                            save = true;
+                        }
+                    });
+                });
+            if save {
+                let size = dialog
+                    .font_size
+                    .trim()
+                    .parse::<u16>()
+                    .unwrap_or(self.defaults.font_size)
+                    .clamp(8, 32);
+                if let Err(err) = self.apply_font_dialog(&dialog.font_family, size) {
+                    self.status = err;
+                }
+            } else if open {
+                self.font_dialog = Some(dialog);
+            }
+        }
+
+        if let Some(mut selected) = self.encoding_dialog.take() {
+            let mut open = true;
+            let mut apply = false;
+            let mut cancel = false;
+            let target = self.tabs.get(self.active).map(|tab| tab.title.clone());
+            egui::Window::new("输出编码")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    if let Some(target) = &target {
+                        ui.label(format!("作用于当前会话：{target}"));
+                        egui::Grid::new("poc-encoding-dialog-grid")
+                            .num_columns(2)
+                            .spacing([8.0, 6.0])
+                            .show(ui, |ui| {
+                                ui.label("编码");
+                                egui::ComboBox::from_id_salt("poc-encoding-dialog")
+                                    .selected_text(option_label(
+                                        ENCODING_OPTIONS.as_slice(),
+                                        &selected,
+                                    ))
+                                    .width(140.0)
+                                    .show_ui(ui, |ui| {
+                                        for (value, label) in ENCODING_OPTIONS {
+                                            ui.selectable_value(
+                                                &mut selected,
+                                                value.to_string(),
+                                                label,
+                                            );
+                                        }
+                                    });
+                                ui.end_row();
+                            });
+                    } else {
+                        ui.label("当前没有激活会话");
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("取消").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                target.is_some(),
+                                egui::Button::new("确定")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
+                            .clicked()
+                        {
+                            apply = true;
+                        }
+                    });
+                });
+            if apply {
+                if let Err(err) = self.apply_encoding_dialog(&selected) {
+                    self.status = err;
+                }
+            } else if open && !cancel {
+                self.encoding_dialog = Some(selected);
+            }
+        }
+
+        if let Some(mut selected) = self.appearance_dialog.take() {
+            let mut open = true;
+            let mut save = false;
+            let mut cancel = false;
+            let can_save = active_profile_id.is_some();
+            egui::Window::new("会话配色")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    egui::Grid::new("poc-appearance-dialog-grid")
+                        .num_columns(2)
+                        .spacing([8.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("颜色");
+                            egui::ComboBox::from_id_salt("poc-appearance-dialog")
+                                .selected_text(option_label(
+                                    COLOR_SCHEME_OPTIONS.as_slice(),
+                                    &selected,
+                                ))
+                                .width(180.0)
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in COLOR_SCHEME_OPTIONS {
+                                        ui.selectable_value(
+                                            &mut selected,
+                                            value.to_string(),
+                                            label,
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+                        });
+                    ui.label("只对当前终端生效，不影响窗口颜色。");
+                    ui.horizontal(|ui| {
+                        if ui.button("取消").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .add_enabled(
+                                can_save,
+                                egui::Button::new("保存")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
+                            .clicked()
+                        {
+                            save = true;
+                        }
+                    });
+                });
+            if save {
+                if let Err(err) = self.apply_appearance_dialog(&selected) {
+                    self.status = err;
+                }
+            } else if open && !cancel {
+                self.appearance_dialog = Some(selected);
+            }
+        }
+
+        if let Some(mut dialog) = self.defaults_dialog.take() {
+            let mut open = true;
+            let mut save = false;
+            let mut cancel = false;
+            egui::Window::new("默认设置")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    egui::Grid::new("poc-defaults-dialog-grid")
+                        .num_columns(2)
+                        .spacing([8.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("字体");
+                            egui::ComboBox::from_id_salt("poc-defaults-font")
+                                .selected_text(option_label(
+                                    FONT_OPTIONS.as_slice(),
+                                    &dialog.font_family,
+                                ))
+                                .width(220.0)
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in FONT_OPTIONS {
+                                        ui.selectable_value(
+                                            &mut dialog.font_family,
+                                            value.to_string(),
+                                            label,
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+                            ui.label("字号");
+                            ui.add(
+                                egui::TextEdit::singleline(&mut dialog.font_size)
+                                    .desired_width(80.0),
+                            );
+                            ui.end_row();
+                            ui.label("编码");
+                            egui::ComboBox::from_id_salt("poc-defaults-encoding")
+                                .selected_text(option_label(
+                                    ENCODING_OPTIONS.as_slice(),
+                                    &dialog.encoding,
+                                ))
+                                .width(140.0)
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in ENCODING_OPTIONS {
+                                        ui.selectable_value(
+                                            &mut dialog.encoding,
+                                            value.to_string(),
+                                            label,
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+                            ui.label("外观");
+                            egui::ComboBox::from_id_salt("poc-defaults-color")
+                                .selected_text(option_label(
+                                    COLOR_SCHEME_OPTIONS.as_slice(),
+                                    &dialog.color_scheme,
+                                ))
+                                .width(180.0)
+                                .show_ui(ui, |ui| {
+                                    for (value, label) in COLOR_SCHEME_OPTIONS {
+                                        ui.selectable_value(
+                                            &mut dialog.color_scheme,
+                                            value.to_string(),
+                                            label,
+                                        );
+                                    }
+                                });
+                            ui.end_row();
+                            ui.label("Shell");
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    egui::TextEdit::singleline(&mut dialog.local_shell)
+                                        .hint_text("留空使用系统默认"),
+                                );
+                                if ui.button("浏览…").clicked() {
+                                    if let Some(path) = rfd::FileDialog::new().pick_file() {
+                                        dialog.local_shell =
+                                            path.to_string_lossy().into_owned();
+                                    }
+                                }
+                                if ui.button("清除").clicked() {
+                                    dialog.local_shell.clear();
+                                }
+                            });
+                            ui.end_row();
+                            ui.label("参数");
+                            let args_enabled = !dialog.local_shell.trim().is_empty();
+                            ui.add_enabled(
+                                args_enabled,
+                                egui::TextEdit::singleline(&mut dialog.local_shell_args)
+                                    .hint_text("如 -NoLogo"),
+                            );
+                            ui.end_row();
+                        });
+                    ui.horizontal(|ui| {
+                        if ui.button("取消").clicked() {
+                            cancel = true;
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new("保存")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
+                            .clicked()
+                        {
+                            save = true;
+                        }
+                    });
+                });
+            if save {
+                if let Err(err) = self.apply_defaults_dialog(&dialog) {
+                    self.status = err;
+                }
+            } else if open && !cancel {
+                self.defaults_dialog = Some(dialog);
+            }
+        }
+
+        if self.about_dialog {
+            let mut open = true;
+            let mut should_close = false;
+            egui::Window::new("关于")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    egui::Grid::new("poc-about-grid")
+                        .num_columns(2)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("版本");
+                            ui.label("0.1.0 (egui POC)");
+                            ui.end_row();
+                            ui.label("作者");
+                            ui.label("rayner");
+                            ui.end_row();
+                            ui.label("邮箱");
+                            ui.label("rayner.luo@qq.com");
+                            ui.end_row();
+                            ui.label("项目");
+                            ui.hyperlink_to(
+                                "https://github.com/rayner-luo/xtshell",
+                                "https://github.com/rayner-luo/xtshell",
+                            );
+                            ui.end_row();
+                        });
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new("关闭")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
+                            .clicked()
+                        {
+                            should_close = true;
+                        }
+                    });
+                });
+            if !open || should_close {
+                self.about_dialog = false;
+            }
+        }
+
+        if self.mcp_dialog {
+            let mut open = true;
+            let mut should_close = false;
+            egui::Window::new("MCP 服务")
+                .collapsible(false)
+                .resizable(false)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    egui::Grid::new("poc-mcp-grid")
+                        .num_columns(2)
+                        .spacing([12.0, 6.0])
+                        .show(ui, |ui| {
+                            ui.label("名称");
+                            ui.label("xtshell");
+                            ui.end_row();
+                            ui.label("类型");
+                            ui.label("Streamable HTTP");
+                            ui.end_row();
+                            ui.label("URL");
+                            ui.label("http://127.0.0.1:9567/mcp");
+                            ui.end_row();
+                        });
+                    ui.label("外部 agent 可通过此地址连接本地 MCP 服务");
+                    ui.label("（POC 未启动 MCP 服务，仅 1.0 Tauri 后端提供）");
+                    ui.horizontal(|ui| {
+                        if ui.button("复制 URL").clicked() {
+                            ctx.copy_text("http://127.0.0.1:9567/mcp".to_string());
+                            self.status = "已复制 MCP URL".to_string();
+                        }
+                        if ui.button("复制配置").clicked() {
+                            ctx.copy_text(
+                                r#"{"xtshell":{"type":"http","url":"http://127.0.0.1:9567/mcp"}}"#.to_string(),
+                            );
+                            self.status = "已复制 MCP 配置".to_string();
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new("关闭")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
+                            .clicked()
+                        {
+                            should_close = true;
+                        }
+                    });
+                });
+            if !open || should_close {
+                self.mcp_dialog = false;
+            }
+        }
+
+        if self.log_dialog {
+            let mut open = true;
+            let mut should_close = false;
+            let path = xtshell_core::applog::path();
+            let lines = xtshell_core::applog::tail(200);
+            egui::Window::new("启动日志")
+                .collapsible(false)
+                .resizable(true)
+                .default_width(600.0)
+                .open(&mut open)
+                .show(&ctx, |ui| {
+                    ui.label(
+                        path.map(|path| path.to_string_lossy().into_owned())
+                            .unwrap_or_else(|| "（日志文件未初始化）".to_string()),
+                    );
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .id_salt("poc-app-log")
+                        .max_height(300.0)
+                        .show(ui, |ui| {
+                            if lines.is_empty() {
+                                ui.label("暂无日志");
+                            }
+                            for line in &lines {
+                                ui.label(line);
+                            }
+                        });
+                    ui.horizontal(|ui| {
+                        if ui.button("刷新").clicked() {
+                            ctx.request_repaint();
+                        }
+                        if ui.button("清空").clicked() {
+                            xtshell_core::applog::clear();
+                        }
+                        if ui
+                            .add(
+                                egui::Button::new("关闭")
+                                    .fill(ui.visuals().selection.bg_fill),
+                            )
+                            .clicked()
+                        {
+                            should_close = true;
+                        }
+                    });
+                });
+            if !open || should_close {
+                self.log_dialog = false;
+            }
+        }
 
         if let Some(prompt) = self.hostkey_prompts.first().cloned() {
             let mut open = true;
@@ -2830,6 +4078,12 @@ impl eframe::App for PocApp {
                         Ok(session_id) => {
                             let title = format!("SSH 档案 {}", retry.name);
                             self.push_tab(&ctx, session_id, title, "ssh");
+                            if let Some(view) = self.profile_view_by_id(&retry.profile_id) {
+                                if let Some(tab) = self.tabs.last_mut() {
+                                    tab.profile_id = Some(retry.profile_id.clone());
+                                    tab.apply_profile_view(&view);
+                                }
+                            }
                             self.status.clear();
                         }
                         Err(err) => {
@@ -3393,42 +4647,195 @@ fn poc_data_dir() -> PathBuf {
     base.unwrap_or_else(std::env::temp_dir).join("xtshell-poc")
 }
 
-fn install_fonts(ctx: &egui::Context) {
-    let mut candidates: Vec<String> = Vec::new();
+fn install_fonts(ctx: &egui::Context) -> HashSet<String> {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut loaded = HashSet::new();
+    let mut cjk_key: Option<String> = None;
+
+    let mut cjk_candidates: Vec<String> = Vec::new();
     if let Ok(path) = std::env::var("XTSHELL_CJK_FONT") {
-        candidates.push(path);
+        cjk_candidates.push(path);
     }
     #[cfg(windows)]
-    candidates.push(r"C:\Windows\Fonts\simhei.ttf".to_string());
+    cjk_candidates.push(r"C:\Windows\Fonts\simhei.ttf".to_string());
     #[cfg(not(windows))]
-    candidates.push("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf".to_string());
-
-    for path in candidates {
+    cjk_candidates.push("/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf".to_string());
+    for path in cjk_candidates {
         if !std::path::Path::new(&path).is_file() {
             continue;
         }
-        let bytes = match std::fs::read(&path) {
-            Ok(bytes) => bytes,
-            Err(err) => {
-                log::warn!("读取 CJK 字体失败 {path}: {err}");
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let key = "cjk-fallback".to_string();
+                fonts
+                    .font_data
+                    .insert(key.clone(), Arc::new(egui::FontData::from_owned(bytes)));
+                cjk_key = Some(key);
+                log::info!("已加载 CJK 字体: {path}");
+                break;
+            }
+            Err(err) => log::warn!("读取 CJK 字体失败 {path}: {err}"),
+        }
+    }
+
+    for (value, label) in FONT_OPTIONS {
+        for path in font_file_candidates(label) {
+            if !std::path::Path::new(&path).is_file() {
                 continue;
             }
-        };
-        let mut fonts = egui::FontDefinitions::default();
-        fonts
-            .font_data
-            .insert("cjk".to_string(), Arc::new(egui::FontData::from_owned(bytes)));
-        let families = [egui::FontFamily::Proportional, egui::FontFamily::Monospace];
-        for family in families {
+            match std::fs::read(&path) {
+                Ok(bytes) => {
+                    let key = format!("terminal-font-{value}");
+                    fonts
+                        .font_data
+                        .insert(key.clone(), Arc::new(egui::FontData::from_owned(bytes)));
+                    let mut family_fonts = vec![key];
+                    if let Some(cjk) = &cjk_key {
+                        family_fonts.push(cjk.clone());
+                    }
+                    fonts
+                        .families
+                        .insert(egui::FontFamily::Name(Arc::from(value)), family_fonts);
+                    loaded.insert(value.to_string());
+                    log::info!("已加载终端字体 {value}: {path}");
+                    break;
+                }
+                Err(err) => log::warn!("读取终端字体失败 {path}: {err}"),
+            }
+        }
+    }
+
+    if let Some(cjk) = &cjk_key {
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
             fonts
                 .families
                 .entry(family)
                 .or_default()
-                .push("cjk".to_string());
+                .push(cjk.clone());
         }
-        ctx.set_fonts(fonts);
-        log::info!("已加载 CJK 字体: {path}");
-        return;
+    } else {
+        log::warn!("未找到 CJK 字体，中文可能无法显示");
     }
-    log::warn!("未找到 CJK 字体，中文可能无法显示");
+    ctx.set_fonts(fonts);
+    loaded
+}
+
+fn font_file_candidates(label: &str) -> Vec<String> {
+    match label {
+        "Cascadia Mono" => vec![
+            r"C:\Windows\Fonts\CascadiaMono.ttf".to_string(),
+            r"C:\Windows\Fonts\CascadiaCode.ttf".to_string(),
+            "/usr/share/fonts/truetype/cascadia-code/CascadiaMono.ttf".to_string(),
+        ],
+        "Consolas" => vec![r"C:\Windows\Fonts\consola.ttf".to_string()],
+        "Courier New" => vec![r"C:\Windows\Fonts\cour.ttf".to_string()],
+        "JetBrains Mono" => vec![
+            "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf".to_string(),
+            r"C:\Windows\Fonts\JetBrainsMono-Regular.ttf".to_string(),
+        ],
+        "Fira Code" => vec![
+            "/usr/share/fonts/truetype/firacode/FiraCode-Regular.ttf".to_string(),
+            r"C:\Windows\Fonts\FiraCode-Regular.ttf".to_string(),
+        ],
+        "DejaVu Sans Mono" => vec![
+            "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf".to_string(),
+            r"C:\Windows\Fonts\DejaVuSansMono.ttf".to_string(),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+fn decoder_for_encoding(encoding: &str) -> Option<encoding_rs::Decoder> {
+    if encoding == "utf-8" {
+        return None;
+    }
+    let encoding = encoding_rs::Encoding::for_label(encoding.as_bytes())
+        .unwrap_or(encoding_rs::UTF_8);
+    Some(encoding.new_decoder_without_bom_handling())
+}
+
+fn terminal_font_family(value: &str, loaded: &HashSet<String>) -> egui::FontFamily {
+    if loaded.contains(value) {
+        egui::FontFamily::Name(Arc::from(value))
+    } else {
+        egui::FontFamily::Monospace
+    }
+}
+
+fn terminal_theme_for(scheme: &str) -> TerminalTheme {
+    TerminalTheme::new(Box::new(terminal_palette(scheme)))
+}
+
+fn terminal_palette(scheme: &str) -> ColorPalette {
+    let mut palette = ColorPalette::default();
+    match scheme {
+        "light" => {
+            palette.background = "#ffffff".into();
+            palette.foreground = "#2e3436".into();
+            palette.black = "#000000".into();
+            palette.red = "#cc0000".into();
+            palette.green = "#4e9a06".into();
+            palette.yellow = "#c4a000".into();
+            palette.blue = "#3465a4".into();
+            palette.magenta = "#75507b".into();
+            palette.cyan = "#06989a".into();
+            palette.white = "#d3d7cf".into();
+            palette.bright_black = "#555753".into();
+            palette.bright_red = "#ef2929".into();
+            palette.bright_green = "#8ae234".into();
+            palette.bright_yellow = "#fce94f".into();
+            palette.bright_blue = "#729fcf".into();
+            palette.bright_magenta = "#ad7fa8".into();
+            palette.bright_cyan = "#34e2e2".into();
+            palette.bright_white = "#eeeeec".into();
+            palette.bright_foreground = None;
+            palette.dim_foreground = "#555753".into();
+        }
+        "solarized-dark" => {
+            palette.background = "#002b36".into();
+            palette.foreground = "#839496".into();
+            palette.black = "#073642".into();
+            palette.red = "#dc322f".into();
+            palette.green = "#859900".into();
+            palette.yellow = "#b58900".into();
+            palette.blue = "#268bd2".into();
+            palette.magenta = "#d33682".into();
+            palette.cyan = "#2aa198".into();
+            palette.white = "#eee8d5".into();
+            palette.bright_black = "#002b36".into();
+            palette.bright_red = "#cb4b16".into();
+            palette.bright_green = "#586e75".into();
+            palette.bright_yellow = "#657b83".into();
+            palette.bright_blue = "#839496".into();
+            palette.bright_magenta = "#6c71c4".into();
+            palette.bright_cyan = "#93a1a1".into();
+            palette.bright_white = "#fdf6e3".into();
+            palette.bright_foreground = Some("#fdf6e3".into());
+            palette.dim_foreground = "#586e75".into();
+        }
+        "solarized-light" => {
+            palette.background = "#fdf6e3".into();
+            palette.foreground = "#657b83".into();
+            palette.black = "#073642".into();
+            palette.red = "#dc322f".into();
+            palette.green = "#859900".into();
+            palette.yellow = "#b58900".into();
+            palette.blue = "#268bd2".into();
+            palette.magenta = "#d33682".into();
+            palette.cyan = "#2aa198".into();
+            palette.white = "#eee8d5".into();
+            palette.bright_black = "#002b36".into();
+            palette.bright_red = "#cb4b16".into();
+            palette.bright_green = "#586e75".into();
+            palette.bright_yellow = "#657b83".into();
+            palette.bright_blue = "#839496".into();
+            palette.bright_magenta = "#6c71c4".into();
+            palette.bright_cyan = "#93a1a1".into();
+            palette.bright_white = "#eee8d5".into();
+            palette.bright_foreground = Some("#002b36".into());
+            palette.dim_foreground = "#93a1a1".into();
+        }
+        _ => {}
+    }
+    palette
 }
