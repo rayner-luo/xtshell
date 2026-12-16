@@ -1,5 +1,5 @@
 use super::*;
-use super::theme::dialog_footer;
+use super::theme::{dialog_button, dialog_footer};
 
 impl XtShellApp {
     pub(super) fn start_zmodem_receive(&mut self, session_id: &str, dir: &str) {
@@ -98,10 +98,10 @@ impl XtShellApp {
                         ui.label("远端正在发送文件（sz）。选择保存目录：");
                         ui.text_edit_singleline(dir);
                         dialog_footer(ui, |ui| {
-                            if ui.button("开始接收").clicked() {
+                            if dialog_button(ui, "开始接收", true, true).clicked() {
                                 action = Some(ZmodemUiAction::AcceptDir);
                             }
-                            if ui.button("取消").clicked() {
+                            if dialog_button(ui, "取消", false, true).clicked() {
                                 action = Some(ZmodemUiAction::Cancel);
                             }
                         });
@@ -114,10 +114,10 @@ impl XtShellApp {
                                 .desired_width(420.0),
                         );
                         dialog_footer(ui, |ui| {
-                            if ui.button("开始发送").clicked() {
+                            if dialog_button(ui, "开始发送", true, true).clicked() {
                                 action = Some(ZmodemUiAction::AcceptFiles);
                             }
-                            if ui.button("取消").clicked() {
+                            if dialog_button(ui, "取消", false, true).clicked() {
                                 action = Some(ZmodemUiAction::Cancel);
                             }
                         });
@@ -125,13 +125,13 @@ impl XtShellApp {
                     ZmodemPrompt::Request { .. } => {
                         ui.label("检测到 ZMODEM 会话，方向未知。");
                         dialog_footer(ui, |ui| {
-                            if ui.button("接收（选择目录）").clicked() {
+                            if dialog_button(ui, "接收（选择目录）", true, true).clicked() {
                                 action = Some(ZmodemUiAction::ChooseDir);
                             }
-                            if ui.button("发送（选择文件）").clicked() {
+                            if dialog_button(ui, "发送（选择文件）", false, true).clicked() {
                                 action = Some(ZmodemUiAction::ChooseFiles);
                             }
-                            if ui.button("取消").clicked() {
+                            if dialog_button(ui, "取消", false, true).clicked() {
                                 action = Some(ZmodemUiAction::Cancel);
                             }
                         });
@@ -140,13 +140,13 @@ impl XtShellApp {
                         ui.label(format!("接收文件冲突: {name}（{size} 字节）"));
                         ui.label(format!("目标: {dest}"));
                         dialog_footer(ui, |ui| {
-                            if ui.button("覆盖").clicked() {
+                            if dialog_button(ui, "覆盖", true, true).clicked() {
                                 action = Some(ZmodemUiAction::Conflict("overwrite"));
                             }
-                            if ui.button("重命名").clicked() {
+                            if dialog_button(ui, "重命名", false, true).clicked() {
                                 action = Some(ZmodemUiAction::Conflict("rename"));
                             }
-                            if ui.button("跳过").clicked() {
+                            if dialog_button(ui, "跳过", false, true).clicked() {
                                 action = Some(ZmodemUiAction::Conflict("skip"));
                             }
                         });

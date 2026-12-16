@@ -190,6 +190,7 @@ pub struct XtShellApp {
     status: String,
     sidebar_tab: SidebarTab,
     sidebar_collapsed: bool,
+    sidebar_width: f32,
     expanded_folders: HashSet<String>,
     sidebar_edit: Option<SidebarEdit>,
     defaults: TerminalDefaults,
@@ -1032,6 +1033,7 @@ impl XtShellApp {
             status: String::new(),
             sidebar_tab: SidebarTab::Sessions,
             sidebar_collapsed: false,
+            sidebar_width: 240.0,
             expanded_folders: HashSet::new(),
             sidebar_edit: None,
             defaults: TerminalDefaults {

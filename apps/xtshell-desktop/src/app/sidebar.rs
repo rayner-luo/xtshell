@@ -1,6 +1,7 @@
 use super::*;
 use super::sftp::{parent_remote_path, remote_join, show_sftp_panel_ui};
-use super::theme::dialog_footer;
+use super::menu::{context_menu_row, menu_popup_style};
+use super::theme::{dialog_button, dialog_footer};
 
 impl XtShellApp {
     pub(super) fn handle_profile_action(&mut self, ctx: &egui::Context, action: ProfileTreeAction) {
@@ -151,7 +152,7 @@ impl XtShellApp {
             sidebar_tab = SidebarTab::Sessions;
         }
         if sidebar_collapsed {
-            egui::Panel::left("poc-sidebar")
+            egui::Panel::left("poc-sidebar-collapsed")
                 .resizable(false)
                 .exact_size(26.0)
                 .show(ui, |ui| {
@@ -164,9 +165,9 @@ impl XtShellApp {
                     }
                 });
         } else {
-        egui::Panel::left("poc-sidebar")
+        let expanded_panel = egui::Panel::left("poc-sidebar")
             .resizable(true)
-            .default_size(240.0)
+            .default_size(self.sidebar_width)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if ui
@@ -210,13 +211,14 @@ impl XtShellApp {
                                         "右键新建目录，或在新建会话时选择保存",
                                     );
                                     hint.context_menu(|ui| {
-                                        if ui.button("新建连接").clicked() {
+                                        menu_popup_style(ui);
+                                        if context_menu_row(ui, "➕", "新建连接", false) {
                                             profile_action = Some(
                                                 ProfileTreeAction::NewConnection { folder: None },
                                             );
                                             ui.close();
                                         }
-                                        if ui.button("新建目录").clicked() {
+                                        if context_menu_row(ui, "📁", "新建目录", false) {
                                             profile_action = Some(
                                                 ProfileTreeAction::NewFolder { parent: None },
                                             );
@@ -259,13 +261,14 @@ impl XtShellApp {
                                     }
                                 }
                                 blank.context_menu(|ui| {
-                                    if ui.button("新建连接").clicked() {
+                                    menu_popup_style(ui);
+                                    if context_menu_row(ui, "➕", "新建连接", false) {
                                         profile_action = Some(
                                             ProfileTreeAction::NewConnection { folder: None },
                                         );
                                         ui.close();
                                     }
-                                    if ui.button("新建目录").clicked() {
+                                    if context_menu_row(ui, "📁", "新建目录", false) {
                                         profile_action = Some(
                                             ProfileTreeAction::NewFolder { parent: None },
                                         );
@@ -291,6 +294,7 @@ impl XtShellApp {
                     }
                 }
             });
+        self.sidebar_width = expanded_panel.response.rect.width();
         }
         self.sidebar_edit = sidebar_edit;
         self.expanded_folders = expanded;
@@ -326,16 +330,10 @@ impl XtShellApp {
                             );
                         }
                         dialog_footer(ui, |ui| {
-                            if ui
-                                .add(
-                                    egui::Button::new("确定")
-                                        .fill(ui.visuals().selection.bg_fill),
-                                )
-                                .clicked()
-                            {
+                            if dialog_button(ui, "确定", true, true).clicked() {
                                 confirm = true;
                             }
-                            if ui.button("取消").clicked() {
+                            if dialog_button(ui, "取消", false, true).clicked() {
                                 cancel = true;
                             }
                         });
@@ -512,19 +510,20 @@ fn show_profile_tree_ui(
                 *action = Some(ProfileTreeAction::ToggleFolder(folder.id.clone()));
             }
             response.context_menu(|ui| {
-                if ui.button("新建连接").clicked() {
+                menu_popup_style(ui);
+                if context_menu_row(ui, "➕", "新建连接", false) {
                     *action = Some(ProfileTreeAction::NewConnection {
                         folder: Some(folder.id.clone()),
                     });
                     ui.close();
                 }
-                if ui.button("新建目录").clicked() {
+                if context_menu_row(ui, "📁", "新建目录", false) {
                     *action = Some(ProfileTreeAction::NewFolder {
                         parent: Some(folder.id.clone()),
                     });
                     ui.close();
                 }
-                if ui.button("重命名").clicked() {
+                if context_menu_row(ui, "✏", "重命名", false) {
                     *action = Some(ProfileTreeAction::StartRename {
                         folder: true,
                         id: folder.id.clone(),
@@ -532,7 +531,7 @@ fn show_profile_tree_ui(
                     });
                     ui.close();
                 }
-                if ui.button("删除").clicked() {
+                if context_menu_row(ui, "🗑", "删除", true) {
                     *action = Some(ProfileTreeAction::DeleteFolder(folder.id.clone()));
                     ui.close();
                 }
@@ -620,18 +619,19 @@ fn show_profile_tree_ui(
                 });
             }
             response.context_menu(|ui| {
-                if ui.button("连接").clicked() {
+                menu_popup_style(ui);
+                if context_menu_row(ui, "🔌", "连接", false) {
                     *action = Some(ProfileTreeAction::Launch {
                         id: profile.id.clone(),
                         name: profile.name.clone(),
                     });
                     ui.close();
                 }
-                if ui.button("编辑").clicked() {
+                if context_menu_row(ui, "✏", "编辑", false) {
                     *action = Some(ProfileTreeAction::Edit(profile.clone()));
                     ui.close();
                 }
-                if ui.button("重命名").clicked() {
+                if context_menu_row(ui, "📝", "重命名", false) {
                     *action = Some(ProfileTreeAction::StartRename {
                         folder: false,
                         id: profile.id.clone(),
@@ -639,7 +639,7 @@ fn show_profile_tree_ui(
                     });
                     ui.close();
                 }
-                if ui.button("删除").clicked() {
+                if context_menu_row(ui, "🗑", "删除", true) {
                     *action = Some(ProfileTreeAction::DeleteProfile(profile.id.clone()));
                     ui.close();
                 }

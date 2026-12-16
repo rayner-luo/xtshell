@@ -1,5 +1,8 @@
 use super::*;
-use super::theme::{dialog_footer, network_state_color, network_state_label};
+use super::theme::{
+    dialog_button, dialog_compact_button, dialog_footer, network_state_color,
+    network_state_label,
+};
 
 impl XtShellApp {
     pub(super) fn show_settings_dialogs(&mut self, ctx: &egui::Context) {
@@ -54,14 +57,7 @@ impl XtShellApp {
                     });
                     ui.label("只对当前会话生效。");
                     dialog_footer(ui, |ui| {
-                        if ui
-                            .add_enabled(
-                                can_save,
-                                egui::Button::new("保存")
-                                    .fill(ui.visuals().selection.bg_fill),
-                            )
-                            .clicked()
-                        {
+                        if dialog_button(ui, "保存", true, can_save).clicked() {
                             save = true;
                         }
                     });
@@ -121,17 +117,10 @@ impl XtShellApp {
                         ui.label("当前没有激活会话");
                     }
                     dialog_footer(ui, |ui| {
-                        if ui
-                            .add_enabled(
-                                target.is_some(),
-                                egui::Button::new("确定")
-                                    .fill(ui.visuals().selection.bg_fill),
-                            )
-                            .clicked()
-                        {
+                        if dialog_button(ui, "确定", true, target.is_some()).clicked() {
                             apply = true;
                         }
-                        if ui.button("取消").clicked() {
+                        if dialog_button(ui, "取消", false, true).clicked() {
                             cancel = true;
                         }
                     });
@@ -181,17 +170,10 @@ impl XtShellApp {
                         });
                     ui.label("只对当前终端生效，不影响窗口颜色。");
                     dialog_footer(ui, |ui| {
-                        if ui
-                            .add_enabled(
-                                can_save,
-                                egui::Button::new("保存")
-                                    .fill(ui.visuals().selection.bg_fill),
-                            )
-                            .clicked()
-                        {
+                        if dialog_button(ui, "保存", true, can_save).clicked() {
                             save = true;
                         }
-                        if ui.button("取消").clicked() {
+                        if dialog_button(ui, "取消", false, true).clicked() {
                             cancel = true;
                         }
                     });
@@ -283,13 +265,13 @@ impl XtShellApp {
                                     egui::TextEdit::singleline(&mut dialog.local_shell)
                                         .hint_text("留空使用系统默认"),
                                 );
-                                if ui.button("浏览…").clicked() {
+                                if dialog_compact_button(ui, "浏览…", true).clicked() {
                                     if let Some(path) = rfd::FileDialog::new().pick_file() {
                                         dialog.local_shell =
                                             path.to_string_lossy().into_owned();
                                     }
                                 }
-                                if ui.button("清除").clicked() {
+                                if dialog_compact_button(ui, "清除", true).clicked() {
                                     dialog.local_shell.clear();
                                 }
                             });
@@ -304,16 +286,10 @@ impl XtShellApp {
                             ui.end_row();
                         });
                     dialog_footer(ui, |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new("保存")
-                                    .fill(ui.visuals().selection.bg_fill),
-                            )
-                            .clicked()
-                        {
+                        if dialog_button(ui, "保存", true, true).clicked() {
                             save = true;
                         }
-                        if ui.button("取消").clicked() {
+                        if dialog_button(ui, "取消", false, true).clicked() {
                             cancel = true;
                         }
                     });
@@ -358,13 +334,7 @@ impl XtShellApp {
                             ui.end_row();
                         });
                     dialog_footer(ui, |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new("关闭")
-                                    .fill(ui.visuals().selection.bg_fill),
-                            )
-                            .clicked()
-                        {
+                        if dialog_button(ui, "关闭", true, true).clicked() {
                             should_close = true;
                         }
                     });
@@ -418,20 +388,14 @@ impl XtShellApp {
                         });
                     ui.label("外部 agent 可通过此地址连接本地 MCP 服务");
                     dialog_footer(ui, |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new("关闭")
-                                    .fill(ui.visuals().selection.bg_fill),
-                            )
-                            .clicked()
-                        {
+                        if dialog_button(ui, "关闭", true, true).clicked() {
                             should_close = true;
                         }
-                        if ui.button("复制配置").clicked() {
+                        if dialog_button(ui, "复制配置", false, true).clicked() {
                             ctx.copy_text(mcp_config.clone());
                             self.status = "已复制 MCP 配置".to_string();
                         }
-                        if ui.button("复制 URL").clicked() {
+                        if dialog_button(ui, "复制 URL", false, true).clicked() {
                             ctx.copy_text(mcp_url.clone());
                             self.status = "已复制 MCP URL".to_string();
                         }
@@ -471,19 +435,13 @@ impl XtShellApp {
                             }
                         });
                     dialog_footer(ui, |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new("关闭")
-                                    .fill(ui.visuals().selection.bg_fill),
-                            )
-                            .clicked()
-                        {
+                        if dialog_button(ui, "关闭", true, true).clicked() {
                             should_close = true;
                         }
-                        if ui.button("清空").clicked() {
+                        if dialog_button(ui, "清空", false, true).clicked() {
                             xtshell_core::applog::clear();
                         }
-                        if ui.button("刷新").clicked() {
+                        if dialog_button(ui, "刷新", false, true).clicked() {
                             ctx.request_repaint();
                         }
                     });
@@ -509,10 +467,10 @@ impl XtShellApp {
                     ui.label(format!("{}  {}", prompt.key_type, prompt.fingerprint));
                     ui.label("接受后将写入 known_hosts 文件。");
                     dialog_footer(ui, |ui| {
-                        if ui.button("接受").clicked() {
+                        if dialog_button(ui, "接受", true, true).clicked() {
                             decision = Some(true);
                         }
-                        if ui.button("拒绝").clicked() {
+                        if dialog_button(ui, "拒绝", false, true).clicked() {
                             decision = Some(false);
                         }
                     });
@@ -551,10 +509,10 @@ impl XtShellApp {
                         );
                     });
                     dialog_footer(ui, |ui| {
-                        if ui.button("重试").clicked() {
+                        if dialog_button(ui, "重试", true, true).clicked() {
                             submit = true;
                         }
-                        if ui.button("取消").clicked() {
+                        if dialog_button(ui, "取消", false, true).clicked() {
                             cancel = true;
                         }
                     });
@@ -686,13 +644,7 @@ impl XtShellApp {
                     ui.label("没有活动会话");
                 }
                 dialog_footer(ui, |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new("关闭")
-                                .fill(ui.visuals().selection.bg_fill),
-                        )
-                        .clicked()
-                    {
+                    if dialog_button(ui, "关闭", true, true).clicked() {
                         should_close = true;
                     }
                 });

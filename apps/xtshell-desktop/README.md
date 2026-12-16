@@ -36,6 +36,12 @@ cargo run --bin xtshell2
 
 当前已在 2.0 上验证/实现:
 
+- 弹窗/菜单第二轮对齐（Windows 自动化验证）：弹窗按钮统一 1.0 尺寸（标准 28px 高、12px 字、6/18 内边距；
+  picker 28px/11px、small 24px、删除按钮 26x26），`dialog_footer` 用横向行包裹右对齐布局，修复 About/MCP
+  分割线被撑高、线到按钮间距过大的问题；目录树右键菜单固定 196px 宽并预留图标列与快捷键列，右侧当前为空白
+  快捷键占位；侧栏收起使用独立 panel id 并记录展开宽度（基础 256px → 收起 42px → 展开恢复 256px，
+  含边框测量）。
+
 - eframe 0.38 + `xtshell-terminal` (egui 0.38 / alacritty_terminal 0.26) builds and runs on Linux and native Windows.
 - P2 core integration: the 2.0 uses `xtshell-core` `SessionManager` + `connector` + `CoreRuntime`,
   an `EventSink` implementation (`EguiEventSink`) feeding a Tokio channel, core input/resize handling,

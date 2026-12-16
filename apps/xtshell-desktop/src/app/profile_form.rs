@@ -1,5 +1,8 @@
 use super::*;
-use super::theme::dialog_footer;
+use super::theme::{
+    dialog_button, dialog_compact_button, dialog_footer, dialog_small_button,
+    dialog_square_button,
+};
 
 impl XtShellApp {
     pub(super) fn show_profile_form(&mut self, ctx: &egui::Context) {
@@ -115,7 +118,7 @@ impl XtShellApp {
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.strong("本地端口转发");
-                                if ui.button("+ 添加").clicked() {
+                                if dialog_small_button(ui, "+ 添加").clicked() {
                                     form.forwards.push(ForwardForm {
                                         local_addr: String::new(),
                                         local_port: String::new(),
@@ -159,8 +162,7 @@ impl XtShellApp {
                                                 egui::TextEdit::singleline(&mut forward.remote_port)
                                                     .desired_width(55.0),
                                             );
-                                            if ui
-                                                .button("✕")
+                                            if dialog_square_button(ui, "✕")
                                                 .on_hover_text("删除")
                                                 .clicked()
                                             {
@@ -436,8 +438,7 @@ impl XtShellApp {
                                                             "留空使用系统默认（cmd.exe / $SHELL）",
                                                         ),
                                                 );
-                                                if ui
-                                                    .button("浏览…")
+                                                if dialog_compact_button(ui, "浏览…", true)
                                                     .on_hover_text("选择 Shell 程序")
                                                     .clicked()
                                                 {
@@ -449,8 +450,7 @@ impl XtShellApp {
                                                             .into_owned();
                                                     }
                                                 }
-                                                if ui
-                                                    .button("清除")
+                                                if dialog_compact_button(ui, "清除", true)
                                                     .on_hover_text("清除，使用系统默认")
                                                     .clicked()
                                                 {
@@ -506,16 +506,10 @@ impl XtShellApp {
                     }
                     let submit_label = if form.connect { "连接" } else { "保存" };
                     dialog_footer(ui, |ui| {
-                        if ui
-                            .add(
-                                egui::Button::new(submit_label)
-                                    .fill(ui.visuals().selection.bg_fill),
-                            )
-                            .clicked()
-                        {
+                        if dialog_button(ui, submit_label, true, true).clicked() {
                             save = true;
                         }
-                        if ui.button("取消").clicked() {
+                        if dialog_button(ui, "取消", false, true).clicked() {
                             cancel = true;
                         }
                     });

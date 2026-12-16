@@ -26,10 +26,70 @@ pub(super) fn dialog_footer(
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        add_buttons(ui);
+    // Wrap in a horizontal row so the RTL layout only claims button height
+    // instead of stretching the auto-sized window and lifting the divider.
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            add_buttons(ui);
+        });
     });
+}
+
+/// Standard dialog button matching 1.0 `.btn`: 28px tall, 12px text, 6/18 padding.
+pub(super) fn dialog_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    primary: bool,
+    enabled: bool,
+) -> egui::Response {
+    let mut button = egui::Button::new(egui::RichText::new(label).size(12.0))
+        .min_size(egui::vec2(0.0, 28.0))
+        .corner_radius(egui::CornerRadius::same(4));
+    if primary {
+        button = button.fill(ui.visuals().selection.bg_fill);
+    }
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(18.0, 4.0);
+        ui.add_enabled(enabled, button)
+    })
+    .inner
+}
+
+/// Compact button for picker controls (`浏览…`/`清除`): 28px tall, 11px text, 12px horizontal padding.
+pub(super) fn dialog_compact_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    enabled: bool,
+) -> egui::Response {
+    let button = egui::Button::new(egui::RichText::new(label).size(11.0))
+        .min_size(egui::vec2(0.0, 28.0))
+        .corner_radius(egui::CornerRadius::same(4));
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(12.0, 4.0);
+        ui.add_enabled(enabled, button)
+    })
+    .inner
+}
+
+/// Small button like 1.0 `.btn.small` (`+ 添加`): 11px text.
+pub(super) fn dialog_small_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let button = egui::Button::new(egui::RichText::new(label).size(11.0))
+        .min_size(egui::vec2(0.0, 24.0))
+        .corner_radius(egui::CornerRadius::same(4));
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(12.0, 3.0);
+        ui.add_enabled(true, button)
+    })
+    .inner
+}
+
+/// 26x26 remove button like 1.0 `.fwd-del`.
+pub(super) fn dialog_square_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let button = egui::Button::new(egui::RichText::new(label).size(11.0))
+        .min_size(egui::vec2(26.0, 26.0))
+        .corner_radius(egui::CornerRadius::same(4));
+    ui.add_enabled(true, button)
 }
 
 pub(super) fn app_data_dir() -> PathBuf {

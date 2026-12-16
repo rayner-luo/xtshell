@@ -1,15 +1,18 @@
 use super::*;
 
-const MENU_ITEM_WIDTH: f32 = 232.0;
+pub(super) const MENU_ITEM_WIDTH: f32 = 232.0;
+pub(super) const CONTEXT_MENU_WIDTH: f32 = 196.0;
 const MENU_ITEM_HEIGHT: f32 = 26.0;
+const MENU_SHORTCUT_WIDTH: f32 = 46.0;
 
-fn menu_popup_style(ui: &mut egui::Ui) {
+pub(super) fn menu_popup_style(ui: &mut egui::Ui) {
     ui.spacing_mut().item_spacing = egui::vec2(0.0, 2.0);
 }
 
 #[allow(clippy::too_many_arguments)]
-fn menu_row(
+fn menu_row_sized(
     ui: &mut egui::Ui,
+    width: f32,
     icon: &str,
     label: &str,
     shortcut: &str,
@@ -18,7 +21,7 @@ fn menu_row(
     danger: bool,
 ) -> bool {
     let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(MENU_ITEM_WIDTH, MENU_ITEM_HEIGHT),
+        egui::vec2(width, MENU_ITEM_HEIGHT),
         egui::Sense::hover(),
     );
     let pointer_inside = ui.rect_contains_pointer(rect);
@@ -51,28 +54,51 @@ fn menu_row(
     let glyph = if checked { "✓" } else { icon };
     row.add_sized(
         egui::vec2(18.0, 18.0),
-        egui::Label::new(egui::RichText::new(glyph).color(icon_color)),
+        egui::Label::new(egui::RichText::new(glyph).color(icon_color))
+            .halign(egui::Align::Center),
     );
     row.label(egui::RichText::new(label).color(text_color));
     row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        if !shortcut.is_empty() {
-            ui.label(
+        ui.add_sized(
+            egui::vec2(MENU_SHORTCUT_WIDTH, 18.0),
+            egui::Label::new(
                 egui::RichText::new(shortcut)
                     .size(11.0)
                     .color(ui.visuals().weak_text_color()),
-            );
-        }
+            )
+            .halign(egui::Align::RIGHT),
+        );
     });
     if enabled {
         ui.interact(
             rect,
-            ui.scope_id().with(("xtshell-menu-row", label)),
+            ui.scope_id().with(("xtshell-menu-row", label, icon)),
             egui::Sense::click(),
         )
         .clicked()
     } else {
         false
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn menu_row(
+    ui: &mut egui::Ui,
+    icon: &str,
+    label: &str,
+    shortcut: &str,
+    enabled: bool,
+    checked: bool,
+    danger: bool,
+) -> bool {
+    menu_row_sized(
+        ui, MENU_ITEM_WIDTH, icon, label, shortcut, enabled, checked, danger,
+    )
+}
+
+/// Fixed-width context-menu row with the same icon and shortcut columns as the menu bar.
+pub(super) fn context_menu_row(ui: &mut egui::Ui, icon: &str, label: &str, danger: bool) -> bool {
+    menu_row_sized(ui, CONTEXT_MENU_WIDTH, icon, label, "", true, false, danger)
 }
 
 impl XtShellApp {
