@@ -46,7 +46,7 @@ Description: xtshell 2.0 native terminal manager
  Native SSH/Telnet/Serial terminal manager built with egui.
 EOF
 if ! command -v dpkg-deb >/dev/null 2>&1; then echo 'dpkg-deb is required' >&2; exit 1; fi
-deb_file="xtshell2_${version}_${deb_arch}.deb"
+deb_file="xtshell_${version}_${deb_arch}.deb"
 dpkg-deb --root-owner-group --build "$deb_root" "$outdir/$deb_file" >/dev/null
 echo "Packaged: $outdir/$deb_file"
 
@@ -88,5 +88,6 @@ EOF
 rpmbuild --define "_topdir $rpm_top" -bb "$spec" >/dev/null
 rpm_file=$(find "$rpm_top/RPMS" -maxdepth 2 -name '*.rpm' -print -quit)
 if [ -z "$rpm_file" ]; then echo 'rpmbuild did not produce an rpm' >&2; exit 1; fi
-cp -f "$rpm_file" "$outdir/"
-echo "Packaged: $outdir/$(basename "$rpm_file")"
+rpm_out="xtshell-${version}-1.${rpm_arch}.rpm"
+cp -f "$rpm_file" "$outdir/$rpm_out"
+echo "Packaged: $outdir/$rpm_out"
