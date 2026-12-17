@@ -101,7 +101,7 @@ jobs:
           sudo apt-get install -y build-essential cmake pkg-config \
             libssl-dev libudev-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shm0-dev \
-            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libfontconfig1-dev
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libfontconfig1-dev rpm
           if [ "$(uname -m)" = "x86_64" ]; then
             sudo apt-get install -y nasm
           fi
@@ -127,10 +127,17 @@ jobs:
              "dist/xtshell2-${VERSION}-linux-$(uname -m)-portable.tar.gz"
           ls -lh dist
 
+      - name: 打包 Linux .deb 和 .rpm
+        working-directory: apps/xtshell-desktop
+        run: bash scripts/package-linux-native.sh
+
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-${{ matrix.arch }}-portable
-          path: apps/xtshell-desktop/dist/xtshell2-*-linux-${{ matrix.arch }}-portable.tar.gz
+          name: linux-${{ matrix.arch }}-packages
+          path: |
+            apps/xtshell-desktop/dist/xtshell2-*-linux-${{ matrix.arch }}-portable.tar.gz
+            apps/xtshell-desktop/dist/xtshell2_*.deb
+            apps/xtshell-desktop/dist/xtshell2-*.rpm
           if-no-files-found: error
 
   build-macos:
@@ -225,12 +232,21 @@ jobs:
           cp README.md dist/README.txt
           cp ../../LICENSE dist/LICENSE
           (cd dist && zip -qry "xtshell2-${VERSION}-macos-${ARCH}-portable.zip" xtshell2.app README.txt LICENSE)
+          rm -rf dist/dmg
+          mkdir -p dist/dmg
+          cp -R "$APP" dist/dmg/
+          cp README.md dist/dmg/README.txt
+          cp ../../LICENSE dist/dmg/LICENSE
+          ln -sfn /Applications dist/dmg/Applications
+          hdiutil create -volname "xtshell 2.0" -srcfolder dist/dmg -ov -format UDZO "dist/xtshell2_${VERSION}_${ARCH}.dmg"
           ls -lh dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}-portable
-          path: apps/xtshell-desktop/dist/xtshell2-*-macos-${{ matrix.arch }}-portable.zip
+          name: macos-${{ matrix.arch }}-packages
+          path: |
+            apps/xtshell-desktop/dist/xtshell2-*-macos-${{ matrix.arch }}-portable.zip
+            apps/xtshell-desktop/dist/xtshell2_*.dmg
           if-no-files-found: error
 
   publish:
@@ -258,15 +274,22 @@ jobs:
 
           | 平台 | 文件 | 说明 |
           | --- | --- | --- |
-          | Windows 10/11 x64 | xtshell2-${VERSION}-win64-portable.exe（UPX 压缩，免安装） | 原生 egui 界面，无需 WebView2 |
+          | Windows 10/11 x64 | xtshell2-${VERSION}-win64-portable.exe（UPX 压缩，免安装） | 与 1.0 相同的便携 exe 形式 |
           | Windows 10/11 x64 | xtshell2-${VERSION}-windows-x64-portable.zip | 含便携 exe、README、LICENSE |
-          | Linux x64 | xtshell2-${VERSION}-linux-x86_64-portable.tar.gz | 解压后运行 ./xtshell2，需要 X11/Wayland 桌面 |
-          | Linux arm64 | xtshell2-${VERSION}-linux-aarch64-portable.tar.gz | 解压后运行 ./xtshell2，需要 X11/Wayland 桌面 |
-          | macOS 12+ Apple Silicon | xtshell2-${VERSION}-macos-aarch64-portable.zip | 解压得到 xtshell2.app，ad-hoc 签名 |
-          | macOS 12+ Intel | xtshell2-${VERSION}-macos-x86_64-portable.zip | 解压得到 xtshell2.app，ad-hoc 签名 |
+          | macOS 12+ Apple Silicon | xtshell2_${VERSION}_aarch64.dmg | 拖入 Applications 安装，ad-hoc 签名 |
+          | macOS 12+ Intel | xtshell2_${VERSION}_x86_64.dmg | 拖入 Applications 安装，ad-hoc 签名 |
+          | macOS 12+ Apple Silicon | xtshell2-${VERSION}-macos-aarch64-portable.zip | 便携 app，ad-hoc 签名 |
+          | macOS 12+ Intel | xtshell2-${VERSION}-macos-x86_64-portable.zip | 便携 app，ad-hoc 签名 |
+          | Linux x64（Debian/Ubuntu） | xtshell2_${VERSION}_amd64.deb | glibc >= 2.35 |
+          | Linux arm64（Debian/Ubuntu） | xtshell2_${VERSION}_arm64.deb | glibc >= 2.35 |
+          | Linux x64（RHEL/Fedora） | xtshell2-${VERSION}-1.x86_64.rpm | glibc >= 2.35 |
+          | Linux arm64（RHEL/Fedora） | xtshell2-${VERSION}-1.aarch64.rpm | glibc >= 2.35 |
+          | Linux x64 | xtshell2-${VERSION}-linux-x86_64-portable.tar.gz | 便携包，需要 X11/Wayland 桌面 |
+          | Linux arm64 | xtshell2-${VERSION}-linux-aarch64-portable.tar.gz | 便携包，需要 X11/Wayland 桌面 |
 
-          Windows 便携 exe 使用 UPX --best --lzma 压缩。Linux 包在 Ubuntu 22.04 上构建（glibc >= 2.35）。
-          macOS 包在 macOS 15 上构建，仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键 -> 打开，或执行 xattr -dr com.apple.quarantine xtshell2.app。
+          打包格式与 1.0 对齐：Windows UPX 便携 exe、macOS DMG、Linux .deb / .rpm（x86_64 与 arm64）。
+          Windows 便携 exe 使用 UPX --best --lzma 压缩。Linux 安装在 Ubuntu 22.04 上构建（glibc >= 2.35）。
+          macOS 安装在 macOS 15 Intel runner 上交叉构建并仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键 -> 打开，或执行 xattr -dr com.apple.quarantine xtshell2.app（DMG 安装到 Applications 后同样处理）。
           各文件 SHA-256 见 SHA256SUMS.txt。
           2.0 默认与 1.0 共用数据目录（com.rayner.xtshell），可直接复用会话与 known_hosts。
           EOF
