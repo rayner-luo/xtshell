@@ -107,7 +107,7 @@ jobs:
 
       - name: 构建并打包 Linux release
         working-directory: apps/xtshell-desktop
-        run: ./scripts/package-linux.sh
+        run: bash scripts/package-linux.sh
 
       - name: 重命名 Linux 便携包
         working-directory: apps/xtshell-desktop
