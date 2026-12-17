@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=xtshell 2.0
+Comment=Native SSH/Telnet/Serial terminal manager
+Exec=xtshell2
+Icon=xtshell2
+Terminal=false
+Categories=Network;RemoteAccess;TerminalEmulator;

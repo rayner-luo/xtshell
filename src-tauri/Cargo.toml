@@ -17,31 +17,23 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+# 仅 examples/ 下的手工探针使用（serial_probe / ssh_probe）
+[dev-dependencies]
+russh = { version = "0.61", features = ["des"] }
+tokio-serial = "5"
+
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
+xtshell-core = { path = "../crates/xtshell-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-zmodem2 = "0.7"
-russh = { version = "0.61", features = ["des"] }
-russh-sftp = "2"
-tokio-serial = "5"
-# 本地 Shell：跨平台伪终端（Windows ConPTY / Unix PTY）
-portable-pty = "0.9"
 rmcp = { version = "3", features = ["server", "macros", "transport-streamable-http-server"] }
 axum = "0.8"
-uuid = { version = "1", features = ["v4", "serde"] }
-async-trait = "0.1"
 schemars = "1"
-thiserror = "2"
-serde_yaml = "0.9"
-aes-gcm = "0.10"
-base64 = "0.22"
-rand = "0.8"
-chrono = { version = "0.4", features = ["serde"] }
 
 # Linux 主题切换：运行时改 GtkSettings 使原生弹出（select 下拉/右键菜单）跟随应用主题。
 # 注意：target 表必须放在普通 [dependencies] 之后（TOML 表头会终结上一个表）。

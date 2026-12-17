@@ -50,12 +50,15 @@ impl HostKeyGate {
     }
 }
 
+/// 主机密钥确认提示回调（由宿主/EventSink 注入，core 不依赖任何 UI 框架）。
+pub type HostKeyPromptFn = Arc<dyn Fn(&HostKeyPrompt) + Send + Sync + 'static>;
+
 /// 主机密钥校验上下文：known_hosts 路径、用于弹确认框的通道。
 pub struct HostKeyCheck {
     pub known_hosts: std::path::PathBuf,
-    pub app: tauri::AppHandle,
     pub session_id: String,
     pub gate: Arc<HostKeyGate>,
+    pub prompt: HostKeyPromptFn,
 }
 
 pub struct ClientHandler {
@@ -100,18 +103,15 @@ impl client::Handler for ClientHandler {
             .fingerprint(russh::keys::ssh_key::HashAlg::Sha256)
             .to_string();
         let rx = self.check.gate.register(&self.check.session_id);
-        let _ = tauri::Emitter::emit(
-            &self.check.app,
-            "ssh-hostkey-prompt",
-            HostKeyPrompt {
-                session_id: self.check.session_id.clone(),
-                host: self.host.clone(),
-                port: self.port,
-                key_type: server_public_key.algorithm().as_str().to_string(),
-                fingerprint,
-                known_hosts: self.check.known_hosts.display().to_string(),
-            },
-        );
+        let prompt = HostKeyPrompt {
+            session_id: self.check.session_id.clone(),
+            host: self.host.clone(),
+            port: self.port,
+            key_type: server_public_key.algorithm().as_str().to_string(),
+            fingerprint,
+            known_hosts: self.check.known_hosts.display().to_string(),
+        };
+        (self.check.prompt)(&prompt);
 
         let accepted = match tokio::time::timeout(Duration::from_secs(120), rx).await {
             Ok(Ok(accept)) => accept,
@@ -254,31 +254,73 @@ impl SshStream {
     }
 
     /// 启动 SOCKS5 动态代理（仅 127.0.0.1，无认证）：会话关闭后自动停止。
-    pub fn start_socks5(&self, cfg: crate::profile::Socks5Config) {
-        crate::protocol::socks5::start(self.session.clone(), cfg);
+    pub fn start_socks5(
+        &self,
+        session_id: String,
+        cfg: crate::profile::Socks5Config,
+        runtime: Arc<crate::runtime::CoreRuntime>,
+    ) {
+        crate::protocol::socks5::start(self.session.clone(), session_id, cfg, runtime);
     }
 
     /// 启动 SSH 本地端口转发：为每条转发在本地监听，收到连接后经既有 SSH
     /// 连接开 direct-tcpip 通道，再双向转发字节。绑定/开通道失败写入应用日志。
-    pub fn start_forwards(&self, forwards: Vec<crate::profile::PortForward>) {
-        for f in forwards.into_iter().filter(|f| f.is_valid()) {
+    pub fn start_forwards(
+        &self,
+        session_id: String,
+        forwards: Vec<crate::profile::PortForward>,
+        runtime: Arc<crate::runtime::CoreRuntime>,
+    ) {
+        for (index, f) in forwards
+            .into_iter()
+            .filter(|f| f.is_valid())
+            .enumerate()
+        {
             let slot = self.session.clone();
             let listen = f.listen_addr();
             let (target_host, target_port) = f.target();
+            let runtime = runtime.clone();
+            let session_id = session_id.clone();
             tokio::spawn(async move {
+                use crate::netstatus::NetworkState;
                 let listener = match tokio::net::TcpListener::bind(&listen).await {
                     Ok(listener) => listener,
                     Err(e) => {
+                        let message = format!("监听失败: {e}");
                         crate::applog::error(&format!("端口转发监听失败 {listen}: {e}"));
+                        if runtime.network.set_forward_state(
+                            &session_id,
+                            index,
+                            NetworkState::Failed,
+                            Some(message),
+                        ) {
+                            runtime.publish_network_status(&session_id);
+                        }
                         return;
                     }
                 };
+                if runtime.network.set_forward_state(
+                    &session_id,
+                    index,
+                    NetworkState::Listening,
+                    None,
+                ) {
+                    runtime.publish_network_status(&session_id);
+                }
                 crate::applog::info(&format!("端口转发已启动 {listen} -> {target_host}:{target_port}"));
                 loop {
                     let (mut inbound, peer) = match listener.accept().await {
                         Ok(pair) => pair,
                         Err(e) => {
                             crate::applog::error(&format!("端口转发接受连接失败 {listen}: {e}"));
+                            if runtime.network.set_forward_state(
+                                &session_id,
+                                index,
+                                NetworkState::Failed,
+                                Some(format!("接受连接失败: {e}")),
+                            ) {
+                                runtime.publish_network_status(&session_id);
+                            }
                             break;
                         }
                     };

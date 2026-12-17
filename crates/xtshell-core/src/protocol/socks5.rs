@@ -3,6 +3,8 @@
 //! 产品约束：只监听 127.0.0.1、不做认证、只支持 CONNECT（BIND/UDP 返回不支持）。
 //! 域名原样交给远端解析 —— 不能在本地解析，否则内网 DNS/hosts 不生效。
 
+use std::sync::Arc;
+
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -123,16 +125,37 @@ pub fn parse_request(data: &[u8]) -> Result<(SocksRequest, usize), SocksError> {
 }
 
 /// 启动监听。SSH 句柄被清空（会话关闭）后停止，端口随之释放。
-pub fn start(slot: SshHandleSlot, cfg: Socks5Config) {
+pub fn start(
+    slot: SshHandleSlot,
+    session_id: String,
+    cfg: Socks5Config,
+    runtime: Arc<crate::runtime::CoreRuntime>,
+) {
+    use crate::netstatus::NetworkState;
     let Some(listen) = cfg.listen_addr() else { return };
     tokio::spawn(async move {
         let listener = match tokio::net::TcpListener::bind(&listen).await {
             Ok(listener) => listener,
             Err(e) => {
+                let message = format!("监听失败: {e}");
                 crate::applog::error(&format!("SOCKS5 代理监听失败 {listen}: {e}"));
+                if runtime.network.set_socks5_state(
+                    &session_id,
+                    NetworkState::Failed,
+                    Some(message),
+                ) {
+                    runtime.publish_network_status(&session_id);
+                }
                 return;
             }
         };
+        if runtime.network.set_socks5_state(
+            &session_id,
+            NetworkState::Listening,
+            None,
+        ) {
+            runtime.publish_network_status(&session_id);
+        }
         crate::applog::info(&format!("SOCKS5 代理已启动 {listen}"));
         loop {
             // 注意：accept 前不抢句柄锁 —— 否则每条新连接都要等上一条的开通道 RTT，
@@ -153,7 +176,14 @@ pub fn start(slot: SshHandleSlot, cfg: Socks5Config) {
                 }
                 Ok(Err(e)) => {
                     crate::applog::error(&format!("SOCKS5 代理接受连接失败 {listen}: {e}"));
-                    break;
+                    if runtime.network.set_socks5_state(
+                        &session_id,
+                        NetworkState::Failed,
+                        Some(format!("接受连接失败: {e}")),
+                    ) {
+                        runtime.publish_network_status(&session_id);
+                    }
+                    return;
                 }
                 // 空闲时才检查会话是否已关闭（会话关闭后 0.5s 内释放端口）
                 Err(_) => {
@@ -164,6 +194,9 @@ pub fn start(slot: SshHandleSlot, cfg: Socks5Config) {
             }
         }
         crate::applog::info(&format!("SOCKS5 代理已停止 {listen}"));
+        if runtime.network.set_socks5_state(&session_id, NetworkState::Stopped, None) {
+            runtime.publish_network_status(&session_id);
+        }
     });
 }
 

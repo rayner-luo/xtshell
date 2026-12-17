@@ -3,12 +3,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 
 use crate::error::AppError;
+use crate::events::EventSink;
 use crate::protocol::ssh::SshHandleSlot;
 
 #[derive(Default)]
@@ -39,10 +39,17 @@ pub struct SftpProgress {
     pub total: u64,
 }
 
-fn emit_progress(app: &AppHandle, id: &str, kind: &str, name: &str, done: u64, total: u64) {
-    let _ = app.emit(
-        &format!("sftp-progress-{id}"),
-        SftpProgress {
+fn emit_progress(
+    events: &dyn EventSink,
+    id: &str,
+    kind: &str,
+    name: &str,
+    done: u64,
+    total: u64,
+) {
+    events.sftp_progress(
+        id,
+        &SftpProgress {
             kind: kind.into(),
             name: name.into(),
             done,
@@ -261,7 +268,7 @@ pub async fn check_upload(
 
 /// 批量上传；policy: overwrite | skip（前端冲突询问后下发）
 pub async fn upload(
-    app: &AppHandle,
+    events: &dyn EventSink,
     reg: &SftpRegistry,
     id: &str,
     remote_dir: &str,
@@ -282,12 +289,12 @@ pub async fn upload(
             let exists = sftp.try_exists(&remote).await.map_err(sftp_err)?;
             if exists {
                 skipped += 1;
-                emit_progress(app, id, "skip", &name, 0, 0);
+                emit_progress(events, id, "skip", &name, 0, 0);
                 continue;
             }
         }
         let total = tokio::fs::metadata(lp).await.map(|m| m.len()).unwrap_or(0);
-        emit_progress(app, id, "start", &name, 0, total);
+        emit_progress(events, id, "start", &name, 0, total);
         let mut local = tokio::fs::File::open(lp)
             .await
             .map_err(AppError::Io)?;
@@ -307,18 +314,18 @@ pub async fn upload(
                 .await
                 .map_err(AppError::Io)?;
             sent += n as u64;
-            emit_progress(app, id, "progress", &name, sent, total);
+            emit_progress(events, id, "progress", &name, sent, total);
         }
         remote_file.shutdown().await.map_err(AppError::Io)?;
         done += 1;
-        emit_progress(app, id, "done", &name, total, total);
+        emit_progress(events, id, "done", &name, total, total);
     }
     Ok((done, skipped))
 }
 
 /// 下载到本地路径（流式 + 进度事件）
 pub async fn download(
-    app: &AppHandle,
+    events: &dyn EventSink,
     reg: &SftpRegistry,
     id: &str,
     remote: &str,
@@ -332,7 +339,7 @@ pub async fn download(
         .and_then(|n| n.to_str())
         .unwrap_or("file")
         .to_string();
-    emit_progress(app, id, "start", &name, 0, total);
+    emit_progress(events, id, "start", &name, 0, total);
     let mut remote_file = sftp.open(remote).await.map_err(sftp_err)?;
     let mut local_file = tokio::fs::File::create(local).await.map_err(AppError::Io)?;
     let mut buf = vec![0u8; 32 * 1024];
@@ -349,11 +356,11 @@ pub async fn download(
             let pct = (got * 100 / total) as u8;
             if pct != last_pct {
                 last_pct = pct;
-                emit_progress(app, id, "progress", &name, got, total);
+                emit_progress(events, id, "progress", &name, got, total);
             }
         }
     }
-    emit_progress(app, id, "done", &name, got, total);
+    emit_progress(events, id, "done", &name, got, total);
     Ok(got)
 }
 

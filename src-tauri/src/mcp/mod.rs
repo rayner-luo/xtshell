@@ -7,17 +7,20 @@ use rmcp::{
         StreamableHttpService, session::never::NeverSessionManager, tower::StreamableHttpServerConfig,
     },
 };
-use tauri::{AppHandle, Emitter, Manager};
+use std::sync::Arc;
 
-use crate::session::manager::{SessionConfig, SharedManager};
-use crate::profile::SharedProfiles;
+use xtshell_core::applog;
+use xtshell_core::error::AppError;
+use xtshell_core::profile::SharedProfiles;
+use xtshell_core::runtime::CoreRuntime;
+use xtshell_core::session::manager::{SessionConfig, SharedManager};
 
 #[derive(Clone)]
 pub struct McpServer {
     tool_router: ToolRouter<Self>,
     mgr: SharedManager,
     profiles: SharedProfiles,
-    app: AppHandle,
+    runtime: Arc<CoreRuntime>,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
@@ -68,8 +71,8 @@ pub struct GetOutputParams {
 
 #[tool_router(router = tool_router)]
 impl McpServer {
-    fn new(mgr: SharedManager, profiles: SharedProfiles, app: AppHandle) -> Self {
-        Self { tool_router: Self::tool_router(), mgr, profiles, app }
+    fn new(mgr: SharedManager, profiles: SharedProfiles, runtime: Arc<CoreRuntime>) -> Self {
+        Self { tool_router: Self::tool_router(), mgr, profiles, runtime }
     }
 
     #[tool(description = "Create a new SSH/Telnet/Serial/Local session. Returns JSON {session_id}. protocol: ssh|telnet|serial|local (local runs a local shell in a pty; optional shell: executable path, shell_args: arguments string, default is the system shell)")]
@@ -97,12 +100,12 @@ impl McpServer {
             forwards: Vec::new(),
             socks5: None,
         };
-        let id = self.mgr.lock().await.create(cfg.clone());
-        let _ = self.app.emit("sessions-changed", ());
-        let mgr2 = self.mgr.clone();
-        let id2 = id.clone();
-        let app = self.app.clone();
-        tauri::async_runtime::spawn(crate::connector::connect_session(mgr2, id2, cfg, app));
+        let id = xtshell_core::connector::create_session(
+            self.runtime.clone(),
+            self.mgr.clone(),
+            cfg,
+        )
+        .await;
         Ok(tool_text(format!("{{\"session_id\":\"{id}\"}}")))
     }
 
@@ -117,13 +120,11 @@ impl McpServer {
             .await
             .take_for_close(&p.session_id)
             .map_err(map_err)?;
-        if let Some(gate) = self.app.try_state::<std::sync::Arc<crate::protocol::ssh::HostKeyGate>>() {
-            gate.cancel(&p.session_id);
-        }
+        self.runtime.host_key_gate.cancel(&p.session_id);
         if let Some(mut stream) = stream {
             stream.close().await.map_err(map_err)?;
         }
-        let _ = self.app.emit("sessions-changed", ());
+        self.runtime.events.sessions_changed();
         Ok(tool_text("closed".into()))
     }
 
@@ -144,8 +145,8 @@ impl McpServer {
         &self,
         Parameters(p): Parameters<ConnectProfileParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        let session_id = crate::commands::launch_session_from_profile(
-            self.app.clone(),
+        let session_id = xtshell_core::connector::launch_from_profile(
+            self.runtime.clone(),
             self.profiles.clone(),
             self.mgr.clone(),
             p.id.clone(),
@@ -154,7 +155,7 @@ impl McpServer {
             p.private_key.clone(),
         )
         .await
-        .map_err(|e| ErrorData::internal_error(e.message, None))?;
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         Ok(tool_text(format!("{{\"session_id\":\"{session_id}\"}}")))
     }
 
@@ -163,7 +164,7 @@ impl McpServer {
         &self,
         Parameters(p): Parameters<SendParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        crate::zmodem::note_input(&p.session_id, &p.text);
+        xtshell_core::zmodem::note_input(&p.session_id, &p.text);
         self.mgr
             .lock()
             .await
@@ -206,14 +207,14 @@ fn tool_text(s: String) -> CallToolResult {
     CallToolResult::success(vec![ContentBlock::text(s)])
 }
 
-fn map_err(e: crate::error::AppError) -> ErrorData {
+fn map_err(e: AppError) -> ErrorData {
     ErrorData::internal_error(e.to_string(), None)
 }
 
 pub async fn serve_mcp(
     mgr: SharedManager,
     profiles: SharedProfiles,
-    app: AppHandle,
+    runtime: Arc<CoreRuntime>,
     port: u16,
 ) -> Result<(), Box<dyn std::error::Error>> {
     // 无状态模式：不要求 Mcp-Session-Id，每个 POST 独立处理（不先 initialize
@@ -222,7 +223,7 @@ pub async fn serve_mcp(
     // json_response=true：普通请求-响应工具直接回 application/json，
     // 简易客户端无需解析 SSE 流。
     let service = StreamableHttpService::new(
-        move || Ok(McpServer::new(mgr.clone(), profiles.clone(), app.clone())),
+        move || Ok(McpServer::new(mgr.clone(), profiles.clone(), runtime.clone())),
         NeverSessionManager::default().into(),
         StreamableHttpServerConfig::default()
             .with_legacy_session_mode(false)
@@ -230,7 +231,7 @@ pub async fn serve_mcp(
     );
     let router = axum::Router::new().nest_service("/mcp", service);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
-    crate::applog::info(&format!("MCP 服务已监听 http://127.0.0.1:{port}/mcp"));
+    applog::info(&format!("MCP 服务已监听 http://127.0.0.1:{port}/mcp"));
     axum::serve(listener, router).await?;
     Ok(())
 }

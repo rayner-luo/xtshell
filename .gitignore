@@ -5,6 +5,14 @@ dist-ssr
 src-tauri/target
 src-tauri/gen
 
+# 2.0 桌面应用构建产物 / 打包产物
+apps/*/target
+apps/*/dist
+
+# 独立 crate 的构建产物 / 独立解析产生的锁文件（1.x 应用构建使用 src-tauri/Cargo.lock）
+crates/*/target
+crates/*/Cargo.lock
+
 # 日志
 logs
 *.log

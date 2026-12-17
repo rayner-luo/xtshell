@@ -9,6 +9,33 @@ use crate::protocol::{ClosedSignal, OutputSink, TerminalStream};
 
 use std::sync::Mutex;
 
+/// 串口枚举结果（供 UI 层展示）。
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SerialPortInfo {
+    pub path: String,
+    pub kind: String,
+}
+
+/// 枚举当前系统可用串口。
+pub fn available_ports() -> AppResult<Vec<SerialPortInfo>> {
+    let ports = tokio_serial::available_ports()
+        .map_err(|e| AppError::Connection(e.to_string()))?;
+    Ok(ports
+        .into_iter()
+        .map(|p| SerialPortInfo {
+            path: p.port_name,
+            kind: match p.port_type {
+                tokio_serial::SerialPortType::UsbPort(info) => {
+                    format!("USB ({})", info.product.clone().unwrap_or_default())
+                }
+                tokio_serial::SerialPortType::BluetoothPort => "Bluetooth".into(),
+                tokio_serial::SerialPortType::PciPort => "PCI".into(),
+                _ => "Unknown".into(),
+            },
+        })
+        .collect())
+}
+
 enum SerialWriter {
     Tokio(tokio::io::WriteHalf<tokio_serial::SerialStream>),
     #[cfg_attr(not(windows), allow(dead_code))]

@@ -1,0 +1,23 @@
+[package]
+name = "xtshell-core"
+version = "0.1.0"
+edition = "2021"
+description = "Transport-agnostic core for xtshell sessions, protocols, profiles, SFTP and ZMODEM"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+zmodem2 = "0.7"
+russh = { version = "0.61", features = ["des"] }
+russh-sftp = "2"
+tokio-serial = "5"
+portable-pty = "0.9"
+uuid = { version = "1", features = ["v4", "serde"] }
+async-trait = "0.1"
+thiserror = "2"
+serde_yaml = "0.9"
+aes-gcm = "0.10"
+base64 = "0.22"
+rand = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
