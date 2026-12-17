@@ -134,17 +134,18 @@ jobs:
           if-no-files-found: error
 
   build-macos:
+    # Build both macOS targets on the available standard Intel runner. macOS
+    # arm64 hosted runners can sit in capacity queues for a long time (or fail
+    # to acquire a runner); Rust cross-links aarch64 from the Intel SDK fine.
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15-intel
-            target: x86_64-apple-darwin
+          - target: x86_64-apple-darwin
             arch: x86_64
-          - runner: macos-15
-            target: aarch64-apple-darwin
+          - target: aarch64-apple-darwin
             arch: aarch64
-    runs-on: ${{ matrix.runner }}
     defaults:
       run:
         shell: bash
