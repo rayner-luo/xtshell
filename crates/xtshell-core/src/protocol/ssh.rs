@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use russh::client;
-use russh::keys::PrivateKeyWithHashAlg;
+use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::{Preferred, cipher as ssh_cipher, kex as ssh_kex, mac as ssh_mac};
 use serde::Serialize;
 
@@ -74,12 +74,13 @@ impl client::Handler for ClientHandler {
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &russh::keys::PublicKey,
+        server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
+        let server_public_key = server_public_key.public_key();
         match russh::keys::check_known_hosts_path(
             &self.host,
             self.port,
-            server_public_key,
+            &server_public_key,
             &self.check.known_hosts,
         ) {
             Ok(true) => return Ok(true),
@@ -131,7 +132,7 @@ impl client::Handler for ClientHandler {
         if let Err(e) = russh::keys::known_hosts::learn_known_hosts_path(
             &self.host,
             self.port,
-            server_public_key,
+            &server_public_key,
             &self.check.known_hosts,
         ) {
             *self.rejection.lock().unwrap() =

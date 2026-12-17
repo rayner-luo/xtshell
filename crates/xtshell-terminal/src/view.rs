@@ -270,11 +270,11 @@ impl<'a> TerminalView<'a> {
                     should_interrupt_composition: false,
                 });
             });
-        } else {
-            layout.ctx.output_mut(|o| {
-                o.ime = None;
-            });
         }
+        // Do not clear `o.ime` when the terminal is unfocused: widgets rendered
+        // earlier in the frame (e.g. the sidebar tree inline editor) may own IME
+        // input and have already published their IME cursor area. The frame's
+        // default `ime` is already `None` when nobody owns it.
 
         let mut shapes = vec![Shape::Rect(RectShape::filled(
             Rect::from_min_max(panel_rect.min, panel_rect.max),

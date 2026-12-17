@@ -488,18 +488,32 @@ fn show_sidebar_edit(
     let mut commit: Option<String> = None;
     let mut cancel = false;
     if let Some(edit) = sidebar_edit.as_mut() {
+        // Give the inline edit a persistent widget id (so egui keeps the same
+        // focus/IME owner across frames), and leave Enter handling to us rather
+        // than letting TextEdit surrender focus before an IME commit lands.
         let response = ui.add(
-            egui::TextEdit::singleline(&mut edit.value).desired_width(120.0),
+            egui::TextEdit::singleline(&mut edit.value)
+                .id_salt(("xtshell-sidebar-rename", folder, id))
+                .return_key(None)
+                .desired_width(120.0),
         );
         if edit.focus_pending {
             response.request_focus();
             edit.focus_pending = false;
         }
-        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        // Chinese/Japanese IME candidate confirmation can emit Enter/Escape in
+        // the same frame as an IME event. Do not finish/cancel the inline editor
+        // until the composition event has been handled by TextEdit.
+        let ime_event = ui.input(|i| {
+            i.events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Ime(_)))
+        });
+        let enter = !ime_event && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let escape = !ime_event && ui.input(|i| i.key_pressed(egui::Key::Escape));
         if escape {
             cancel = true;
-        } else if enter || response.lost_focus() {
+        } else if enter || (response.lost_focus() && !ime_event) {
             let value = edit.value.trim().to_string();
             if value.is_empty() {
                 cancel = true;
