@@ -244,11 +244,14 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            for name in $(gh release view "$TAG" --json assets -q '.assets[].name'); do
+          API="https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}"
+          STATUS=$(curl -sS -o release.json -w '%{http_code}' "$API")
+          if [ "$STATUS" = "200" ]; then
+            for url in $(python3 -c 'import json,sys; [print(a["url"]) for a in json.load(sys.stdin).get("assets", [])]' < release.json); do
+              name="${url##*/}"
               if [ ! -f "release-assets/$name" ]; then
                 echo "Removing old asset: $name"
-                gh release delete-asset "$TAG" "$name" -y || true
+                curl -fsS -X DELETE -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "$url" >/dev/null
               fi
             done
           fi
@@ -263,7 +266,7 @@ jobs:
 
           | 平台 | 文件 | 说明 |
           | --- | --- | --- |
-          | Windows 10/11 x64 | xtshell-${VERSION}-win64-upx.exe | UPX 便携 exe（与 1.0 同命名） |
+          | Windows 10/11 x64 | xtshell-${VERSION}-win64-upx.exe | UPX 便携 exe |
           | macOS 12+ Apple Silicon | xtshell_${VERSION}_aarch64.dmg | DMG，ad-hoc 签名 |
           | macOS 12+ Intel | xtshell_${VERSION}_x64.dmg | DMG，ad-hoc 签名 |
           | Linux x64（Debian/Ubuntu） | xtshell_${VERSION}_amd64.deb | glibc >= 2.35 |
@@ -271,11 +274,9 @@ jobs:
           | Linux x64（RHEL/Fedora） | xtshell-${VERSION}-1.x86_64.rpm | glibc >= 2.35 |
           | Linux arm64（RHEL/Fedora） | xtshell-${VERSION}-1.aarch64.rpm | glibc >= 2.35 |
 
-          产物命名方式与 1.0 对齐：Windows 为 UPX 便携 exe，macOS 为 DMG，Linux 为 .deb / .rpm（x86_64 与 arm64）。
           Windows 便携 exe 使用 UPX --best --lzma 压缩。Linux 安装在 Ubuntu 22.04 上构建（glibc >= 2.35）。
           macOS 安装在 macOS 15 Intel runner 上交叉构建并仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键 -> 打开；将 DMG 中的 app 拖入 Applications 后同样处理。
           各文件 SHA-256 见 SHA256SUMS.txt。
-          2.0 默认与 1.0 共用数据目录（com.rayner.xtshell），可直接复用会话与 known_hosts。
           EOF
 
       - name: 创建或更新 GitHub Release
