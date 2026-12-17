@@ -1,7 +1,7 @@
 name: Release 2.0
 
 # 推送 v2.* 标签：构建 xtshell 2.0（egui 原生桌面版）的
-# Windows x64 便携 exe（UPX）和 Linux x86_64 便携 tar.gz，并发布到 GitHub Release。
+# Windows x64、Linux x64/arm64、macOS x64/arm64 便携包，并发布到 GitHub Release。
 on:
   push:
     tags:
@@ -74,7 +74,15 @@ jobs:
           if-no-files-found: error
 
   build-linux:
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: x86_64
+          - runner: ubuntu-22.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     defaults:
       run:
         shell: bash
@@ -90,10 +98,13 @@ jobs:
       - name: 安装 Linux 构建依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config nasm \
+          sudo apt-get install -y build-essential cmake pkg-config \
             libssl-dev libudev-dev libwayland-dev libxkbcommon-dev \
             libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shm0-dev \
             libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libfontconfig1-dev
+          if [ "$(uname -m)" = "x86_64" ]; then
+            sudo apt-get install -y nasm
+          fi
 
       - name: 校验版本号
         run: |
@@ -118,12 +129,111 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-x86_64-portable
-          path: apps/xtshell-desktop/dist/xtshell2-*-linux-*-portable.tar.gz
+          name: linux-${{ matrix.arch }}-portable
+          path: apps/xtshell-desktop/dist/xtshell2-*-linux-${{ matrix.arch }}-portable.tar.gz
+          if-no-files-found: error
+
+  build-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+            arch: x86_64
+          - runner: macos-15
+            target: aarch64-apple-darwin
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: apps/xtshell-desktop
+
+      - name: 校验版本号
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/xtshell-desktop/Cargo.toml | head -1)
+          echo "xtshell 2.0 desktop version: $VERSION"
+          if [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Cargo.toml 版本 v$VERSION 与触发标签 ${GITHUB_REF_NAME} 不一致"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: 构建 macOS release
+        working-directory: apps/xtshell-desktop
+        run: cargo build --release --locked --target ${{ matrix.target }} --bin xtshell2
+
+      - name: 打包 macOS 便携 app
+        working-directory: apps/xtshell-desktop
+        env:
+          TARGET: ${{ matrix.target }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          APP="dist/xtshell2.app"
+          rm -rf "$APP"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp "target/$TARGET/release/xtshell2" "$APP/Contents/MacOS/xtshell2"
+          chmod +x "$APP/Contents/MacOS/xtshell2"
+          cp ../../src-tauri/icons/icon.icns "$APP/Contents/Resources/icon.icns"
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleDevelopmentRegion</key>
+            <string>zh_CN</string>
+            <key>CFBundleDisplayName</key>
+            <string>xtshell 2.0</string>
+            <key>CFBundleExecutable</key>
+            <string>xtshell2</string>
+            <key>CFBundleIconFile</key>
+            <string>icon.icns</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.rayner.xtshell</string>
+            <key>CFBundleInfoDictionaryVersion</key>
+            <string>6.0</string>
+            <key>CFBundleName</key>
+            <string>xtshell2</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>LSApplicationCategoryType</key>
+            <string>public.app-category.utilities</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          codesign --force --deep --sign - "$APP"
+          cp README.md dist/README.txt
+          cp ../../LICENSE dist/LICENSE
+          (cd dist && zip -qry "xtshell2-${VERSION}-macos-${ARCH}-portable.zip" xtshell2.app README.txt LICENSE)
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}-portable
+          path: apps/xtshell-desktop/dist/xtshell2-*-macos-${{ matrix.arch }}-portable.zip
           if-no-files-found: error
 
   publish:
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -137,26 +247,37 @@ jobs:
         working-directory: release-assets
         run: sha256sum * > SHA256SUMS.txt
 
-      - name: 创建 GitHub Release
+      - name: 生成 Release 说明
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cat > release-body.md <<EOF
+          xtshell ${VERSION} 原生 egui 桌面版。
+
+          ### 下载
+
+          | 平台 | 文件 | 说明 |
+          | --- | --- | --- |
+          | Windows 10/11 x64 | xtshell2-${VERSION}-win64-portable.exe（UPX 压缩，免安装） | 原生 egui 界面，无需 WebView2 |
+          | Windows 10/11 x64 | xtshell2-${VERSION}-windows-x64-portable.zip | 含便携 exe、README、LICENSE |
+          | Linux x64 | xtshell2-${VERSION}-linux-x86_64-portable.tar.gz | 解压后运行 ./xtshell2，需要 X11/Wayland 桌面 |
+          | Linux arm64 | xtshell2-${VERSION}-linux-aarch64-portable.tar.gz | 解压后运行 ./xtshell2，需要 X11/Wayland 桌面 |
+          | macOS 12+ Apple Silicon | xtshell2-${VERSION}-macos-aarch64-portable.zip | 解压得到 xtshell2.app，ad-hoc 签名 |
+          | macOS 12+ Intel | xtshell2-${VERSION}-macos-x86_64-portable.zip | 解压得到 xtshell2.app，ad-hoc 签名 |
+
+          Windows 便携 exe 使用 UPX --best --lzma 压缩。Linux 包在 Ubuntu 22.04 上构建（glibc >= 2.35）。
+          macOS 包在 macOS 15 上构建，仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键 -> 打开，或执行 xattr -dr com.apple.quarantine xtshell2.app。
+          各文件 SHA-256 见 SHA256SUMS.txt。
+          2.0 默认与 1.0 共用数据目录（com.rayner.xtshell），可直接复用会话与 known_hosts。
+          EOF
+
+      - name: 创建或更新 GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
           name: xtshell ${{ github.ref_name }}
+          body_path: release-body.md
+          overwrite_files: true
+          fail_on_unmatched_files: true
           draft: false
           prerelease: false
-          fail_on_unmatched_files: true
-          body: |
-            xtshell 2.0 原生 egui 桌面版。
-
-            ### 下载
-
-            | 平台 | 文件 | 说明 |
-            | --- | --- | --- |
-            | Windows 10/11 x64 | xtshell2-<版本>-win64-portable.exe（UPX 压缩，免安装） | 原生 egui 界面，无需 WebView2 |
-            | Windows 10/11 x64 | xtshell2-<版本>-windows-x64-portable.zip | 含便携 exe、README、LICENSE |
-            | Linux x64 | xtshell2-<版本>-linux-x86_64-portable.tar.gz | 解压后运行 ./xtshell2，需要 X11/Wayland 桌面 |
-
-            Windows 便携 exe 使用 UPX --best --lzma 压缩。Linux 包在 Ubuntu 22.04 上构建（glibc >= 2.35）。
-            各文件 SHA-256 见 SHA256SUMS.txt。
-            2.0 默认与 1.0 共用数据目录（com.rayner.xtshell），可直接复用会话与 known_hosts。
           files: release-assets/*

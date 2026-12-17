@@ -152,11 +152,12 @@ cargo run --bin xtshell2
   提供 `scripts/package-linux.sh`（release 二进制 + 图标 + `xtshell2.desktop` + README/LICENSE 打成
   `dist/xtshell2-<version>-linux-<arch>.tar.gz`）与 `scripts/package-windows.sh`（cargo-xwin 交叉构建后
   打便携包，有 zip 用 zip，否则 tar.gz），桌面入口模板在 `packaging/xtshell2.desktop`。
-  GitHub Release 由 `.github/workflows/release.yml` 负责：推送 `v2.*` 标签后，在 windows-latest 上构建
-  `apps/xtshell-desktop` 的 release exe 并用 `upx --best --lzma` 压缩为 `xtshell2-<ver>-win64-portable.exe`
-  （另有含 README/LICENSE 的 `windows-x64-portable.zip`）；在 ubuntu-22.04 上运行 `scripts/package-linux.sh`，
-  产出 `xtshell2-<ver>-linux-x86_64-portable.tar.gz`；两个 job 完成后自动创建 GitHub Release 并附加
-  `SHA256SUMS.txt`。当前 2.0 的 CI 只覆盖 Windows x64 与 Linux x86_64。
+  GitHub Release 由 `.github/workflows/release.yml` 负责：推送 `v2.*` 标签后，构建
+  `apps/xtshell-desktop` 的 release 便携包：Windows x64（`upx --best --lzma` 压缩的
+  `xtshell2-<ver>-win64-portable.exe` + 含 README/LICENSE 的 zip）、Linux x86_64/arm64
+  （ubuntu-22.04 上运行 `scripts/package-linux.sh`）、macOS x86_64/arm64（macos-15-intel /
+  macos-15，生成 ad-hoc 签名的 `xtshell2.app` zip）。所有构建 job 完成后自动创建或更新
+  GitHub Release，并附加 `SHA256SUMS.txt`。
 - 1.0 数据迁移验证：将真实 1.0 的 `%APPDATA%\com.rayner.xtshell`（sessions.yaml/secret.key/known_hosts/
   zmodem）复制到临时目录后，以 `XTSHELL_DATA_DIR` 启动 2.0（Windows 截图验证）：1.0 的文件夹与
   会话档案全部正常加载显示；2.0 新设置保存在独立的 `settings.json`，不改动 1.0 数据。
