@@ -1,0 +1,36 @@
+name: Auto-merge feat/egui-2.0 into main
+
+# 每次 feat/egui-2.0 更新后自动合并到 main，避免手动维护合并。
+# 仅在自动合并出现冲突时需要在本地解决；可在 Actions 页面手动触发。
+on:
+  push:
+    branches:
+      - feat/egui-2.0
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-merge-main-from-egui-2.0
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Merge feat/egui-2.0 into main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch origin main feat/egui-2.0
+          git checkout -B main origin/main
+          git merge --no-ff --no-edit origin/feat/egui-2.0
+          git push origin main
