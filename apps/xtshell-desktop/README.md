@@ -152,12 +152,13 @@ cargo run --bin xtshell2
   提供 `scripts/package-linux.sh`（release 二进制 + 图标 + `xtshell2.desktop` + README/LICENSE 打成
   `dist/xtshell2-<version>-linux-<arch>.tar.gz`）与 `scripts/package-windows.sh`（cargo-xwin 交叉构建后
   打便携包，有 zip 用 zip，否则 tar.gz），桌面入口模板在 `packaging/xtshell2.desktop`。
-  GitHub Release 由 `.github/workflows/release.yml` 负责：推送 `v2.*` 标签后，构建
-  `apps/xtshell-desktop` 的 release 便携包：Windows x64（`upx --best --lzma` 压缩的
-  `xtshell2-<ver>-win64-portable.exe` + 含 README/LICENSE 的 zip）、Linux x86_64/arm64
-  （ubuntu-22.04 上运行 `scripts/package-linux.sh`）、macOS x86_64/arm64（均在 macos-15-intel runner 上构建，arm64 由 Intel 交叉编译；
-  生成 ad-hoc 签名的 `xtshell2.app` zip）。所有构建 job 完成后自动创建或更新
-  GitHub Release，并附加 `SHA256SUMS.txt`。
+  GitHub Release 由 `.github/workflows/release.yml` 负责：推送 `v2.*` 标签后，发布与 1.0 同命名方式的产物：
+  Windows x64（`xtshell-<ver>-win64-upx.exe`，`upx --best --lzma` 便携 exe）、macOS x86_64/arm64
+  （`xtshell_<ver>_<arch>.dmg`，arch 为 `x64` / `aarch64`）、Linux x86_64/arm64
+  （`xtshell_<ver>_<deb_arch>.deb` 与 `xtshell-<ver>-1.<rpm_arch>.rpm`，由 `scripts/package-linux-native.sh`
+  生成，Ubuntu 22.04 上 glibc >= 2.35）。两个 macOS 目标均在 macos-15-intel runner 上构建
+  （arm64 交叉编译）。所有构建 job 完成后自动创建或更新 GitHub Release，清理旧命名资产并附加
+  `SHA256SUMS.txt`；不再附加 zip / tar 便携包。
 - 1.0 数据迁移验证：将真实 1.0 的 `%APPDATA%\com.rayner.xtshell`（sessions.yaml/secret.key/known_hosts/
   zmodem）复制到临时目录后，以 `XTSHELL_DATA_DIR` 启动 2.0（Windows 截图验证）：1.0 的文件夹与
   会话档案全部正常加载显示；2.0 新设置保存在独立的 `settings.json`，不改动 1.0 数据。

@@ -1,6 +1,6 @@
 use super::*;
 use super::sftp::{parent_remote_path, remote_join, show_sftp_panel_ui};
-use super::menu::{context_menu_row, menu_popup_style};
+use super::menu::{context_menu_row, icon_accent, menu_popup_style};
 use super::theme::{dialog_button, dialog_footer};
 
 const RAIL_WIDTH: f32 = 44.0;
@@ -220,6 +220,7 @@ impl XtShellApp {
         let mut sftp_action: Option<SftpAction> = None;
         let mut sftp_input_request: Option<SftpInputDialog> = None;
         let mut sidebar_edit = self.sidebar_edit.take();
+        let folder_icon = self.toolbar_icons.folder.clone();
         let mut expanded = std::mem::take(&mut self.expanded_folders);
         let mut sidebar_tab = self.sidebar_tab;
         let mut sidebar_collapsed = self.sidebar_collapsed;
@@ -322,6 +323,7 @@ impl XtShellApp {
                                         &tree,
                                         None,
                                         0,
+                                        &folder_icon,
                                         &mut expanded,
                                         &mut sidebar_edit,
                                         &mut profile_action,
@@ -488,18 +490,32 @@ fn show_sidebar_edit(
     let mut commit: Option<String> = None;
     let mut cancel = false;
     if let Some(edit) = sidebar_edit.as_mut() {
+        // Give the inline edit a persistent widget id (so egui keeps the same
+        // focus/IME owner across frames), and leave Enter handling to us rather
+        // than letting TextEdit surrender focus before an IME commit lands.
         let response = ui.add(
-            egui::TextEdit::singleline(&mut edit.value).desired_width(120.0),
+            egui::TextEdit::singleline(&mut edit.value)
+                .id_salt(("xtshell-sidebar-rename", folder, id))
+                .return_key(None)
+                .desired_width(120.0),
         );
         if edit.focus_pending {
             response.request_focus();
             edit.focus_pending = false;
         }
-        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        // Chinese/Japanese IME candidate confirmation can emit Enter/Escape in
+        // the same frame as an IME event. Do not finish/cancel the inline editor
+        // until the composition event has been handled by TextEdit.
+        let ime_event = ui.input(|i| {
+            i.events
+                .iter()
+                .any(|event| matches!(event, egui::Event::Ime(_)))
+        });
+        let enter = !ime_event && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let escape = !ime_event && ui.input(|i| i.key_pressed(egui::Key::Escape));
         if escape {
             cancel = true;
-        } else if enter || response.lost_focus() {
+        } else if enter || (response.lost_focus() && !ime_event) {
             let value = edit.value.trim().to_string();
             if value.is_empty() {
                 cancel = true;
@@ -520,11 +536,13 @@ fn show_sidebar_edit(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn show_profile_tree_ui(
     ui: &mut egui::Ui,
     tree: &ProfilesTree,
     parent: Option<&str>,
     depth: usize,
+    folder_icon: &egui::TextureHandle,
     expanded: &mut HashSet<String>,
     sidebar_edit: &mut Option<SidebarEdit>,
     action: &mut Option<ProfileTreeAction>,
@@ -581,7 +599,15 @@ fn show_profile_tree_ui(
             show_sidebar_edit(&mut row_ui, sidebar_edit, true, &folder.id, action);
         } else {
             row_ui.label(if is_expanded { "▾" } else { "▸" });
-            row_ui.label(format!("📁 {}", folder.name));
+            // Match 1.0: 12px node font × 1.25em outline FolderIcon, in --icon-accent.
+            row_ui.add(
+                egui::Image::from_texture(egui::load::SizedTexture::new(
+                    folder_icon.id(),
+                    egui::vec2(15.0, 15.0),
+                ))
+                .tint(icon_accent(ui)),
+            );
+            row_ui.label(folder.name.as_str());
             let child_count = tree
                 .folders
                 .iter()
@@ -665,6 +691,7 @@ fn show_profile_tree_ui(
                 tree,
                 Some(folder.id.as_str()),
                 depth + 1,
+                folder_icon,
                 expanded,
                 sidebar_edit,
                 action,

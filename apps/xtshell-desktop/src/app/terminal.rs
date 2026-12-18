@@ -72,12 +72,22 @@ fn terminal_tab_close_button(ui: &mut egui::Ui, tip: &str) -> bool {
             hover_bg,
         );
     }
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        "✕",
-        egui::FontId::proportional(10.0),
+    // Draw the X as two strokes instead of a Unicode glyph: the fallback
+    // fonts available on macOS do not include the small ✕ used by 1.0.
+    let center = rect.center();
+    let half = 3.25;
+    let stroke = egui::Stroke::new(
+        1.4,
         if hovered { hover_color } else { muted },
+    );
+    let painter = ui.painter();
+    painter.line_segment(
+        [center + egui::vec2(-half, -half), center + egui::vec2(half, half)],
+        stroke,
+    );
+    painter.line_segment(
+        [center + egui::vec2(-half, half), center + egui::vec2(half, -half)],
+        stroke,
     );
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)

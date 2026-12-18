@@ -9,7 +9,7 @@ publish = false
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["full"] }
 zmodem2 = "0.7"
-russh = { version = "0.61", features = ["des"] }
+russh = { version = "0.65.1", features = ["des"] }
 russh-sftp = "2"
 tokio-serial = "5"
 portable-pty = "0.9"
