@@ -1,4 +1,4 @@
-name: Release 2.0
+name: Release
 
 # 推送 v2.* 标签：构建 xtshell 2.0（egui 原生桌面版）的
 # Windows x64、Linux x64/arm64、macOS x64/arm64 便携包，并发布到 GitHub Release。
