@@ -66,6 +66,11 @@ impl ToolbarPalette {
     }
 }
 
+/// Theme-aware accent used by 1.0 SVG icons (`--icon-accent`).
+pub(super) fn icon_accent(ui: &egui::Ui) -> egui::Color32 {
+    ToolbarPalette::new(ui).icon_accent
+}
+
 #[allow(clippy::too_many_arguments)]
 fn toolbar_icon_button(
     ui: &mut egui::Ui,

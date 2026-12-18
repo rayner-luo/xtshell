@@ -22,6 +22,8 @@ pub(super) struct ToolbarIcons {
     pub theme: egui::TextureHandle,
     pub forward: egui::TextureHandle,
     pub language: egui::TextureHandle,
+    /// 1.0 `FolderIcon` (outline folder SVG), tinted at draw time.
+    pub folder: egui::TextureHandle,
 }
 
 impl ToolbarIcons {
@@ -78,6 +80,11 @@ impl ToolbarIcons {
                 ctx,
                 "menu-language",
                 include_bytes!("toolbar_icons/language.png"),
+            ),
+            folder: load_icon(
+                ctx,
+                "sidebar-folder",
+                include_bytes!("toolbar_icons/folder.png"),
             ),
         }
     }
