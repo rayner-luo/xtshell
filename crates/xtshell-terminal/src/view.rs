@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use alacritty_terminal::index::Point as TerminalGridPoint;
 use alacritty_terminal::term::cell;
 use alacritty_terminal::term::TermMode;
@@ -22,6 +24,8 @@ use crate::types::Size;
 
 const EGUI_TERM_WIDGET_ID_PREFIX: &str = "egui_term::instance::";
 const TERMINAL_PADDING: f32 = 5.0;
+const CURSOR_BLINK_PERIOD: f64 = 1.0;
+const CURSOR_BLINK_ON: f64 = 0.5;
 
 #[derive(Debug, Clone)]
 enum InputAction {
@@ -38,6 +42,10 @@ pub struct TerminalViewState {
     scroll_pixels: f32,
     current_mouse_position_on_grid: TerminalGridPoint,
     preedit: String,
+    /// When the current cursor blink cycle started; reset on input/cursor move.
+    cursor_blink_epoch: Option<f64>,
+    /// Cursor position last seen, used to restart blinking after cursor moves.
+    cursor_blink_point: Option<TerminalGridPoint>,
 }
 
 pub struct TerminalView<'a> {
@@ -140,6 +148,7 @@ impl<'a> TerminalView<'a> {
     fn process_input(self, layout: &Response, state: &mut TerminalViewState) -> Self {
         if !layout.has_focus() {
             state.preedit.clear();
+            state.cursor_blink_epoch = None;
             return self;
         }
         // The terminal owns Tab, arrows and Escape while focused: otherwise egui
@@ -160,6 +169,20 @@ impl<'a> TerminalView<'a> {
 
         let modifiers = layout.ctx.input(|i| i.modifiers);
         let events = layout.ctx.input(|i| i.events.clone());
+        if events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Text(_)
+                    | egui::Event::Key { .. }
+                    | egui::Event::Paste(_)
+                    | egui::Event::PointerButton { .. }
+                    | egui::Event::MouseWheel { .. }
+            )
+        }) {
+            // Keep the cursor solid while the user is typing/clicking and start a
+            // fresh blink cycle after the input handler has run.
+            state.cursor_blink_epoch = Some(layout.ctx.input(|i| i.time));
+        }
         for event in events {
             let mut input_actions = vec![];
             let is_pointer_event = matches!(
@@ -251,8 +274,27 @@ impl<'a> TerminalView<'a> {
         let cell_width = content.terminal_size.cell_width as f32;
         let global_bg = self.theme.get_color(Color::Named(NamedColor::Background));
 
+        let cursor_point = content.grid.cursor.point;
+        let now = layout.ctx.input(|i| i.time);
+        if state.cursor_blink_point != Some(cursor_point) {
+            state.cursor_blink_point = Some(cursor_point);
+            state.cursor_blink_epoch = Some(now);
+        }
+        let blink_epoch = *state.cursor_blink_epoch.get_or_insert(now);
+        let blink_elapsed = (now - blink_epoch).max(0.0);
+        let cursor_visible = !layout.has_focus()
+            || blink_elapsed % CURSOR_BLINK_PERIOD < CURSOR_BLINK_ON;
         if layout.has_focus() {
-            let cursor_point = content.grid.cursor.point;
+            let phase = blink_elapsed % CURSOR_BLINK_PERIOD;
+            let until_next = if phase < CURSOR_BLINK_ON {
+                CURSOR_BLINK_ON - phase
+            } else {
+                CURSOR_BLINK_PERIOD - phase
+            };
+            layout
+                .ctx
+                .request_repaint_after(Duration::from_secs_f64(until_next.max(0.001)));
+
             let cursor_y = layout_min.y
                 + cell_height * (cursor_point.line.0 + content.grid.display_offset() as i32) as f32;
             let cursor_rect = Rect::from_min_size(
@@ -349,7 +391,7 @@ impl<'a> TerminalView<'a> {
             // under it; otherwise foreground-on-foreground makes that letter
             // look missing.
             let mut cursor_text_color: Option<egui::Color32> = None;
-            if content.grid.cursor.point == indexed.point {
+            if cursor_visible && content.grid.cursor.point == indexed.point {
                 let cursor_color = self.theme.get_color(content.cursor.fg);
                 shapes.push(Shape::Rect(RectShape::filled(
                     Rect::from_min_size(Pos2::new(x, y), Vec2::new(cell_width, cell_height)),
