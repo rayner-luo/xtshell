@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,7 +11,7 @@ use serde::Serialize;
 use crate::error::{AppError, AppResult};
 use crate::protocol::{ClosedSignal, OutputSink, TerminalStream};
 
-/// 等待前端确认的主机密钥（首次连接）。
+/// 等待前端确认的主机密钥（首次连接，或已保存的密钥发生变更）。
 #[derive(Clone, Serialize)]
 pub struct HostKeyPrompt {
     pub session_id: String,
@@ -20,6 +20,10 @@ pub struct HostKeyPrompt {
     pub key_type: String,
     pub fingerprint: String,
     pub known_hosts: String,
+    /// 已保存的主机密钥与当前服务器密钥不同（同 IP 更换设备/密钥）。
+    pub changed: bool,
+    /// 已保存密钥的指纹，仅 `changed` 为 true 时提供。
+    pub previous_fingerprint: Option<String>,
 }
 
 /// 主机密钥确认的等待槽：SSH 握手任务在这里挂起，前端通过
@@ -61,6 +65,46 @@ pub struct HostKeyCheck {
     pub prompt: HostKeyPromptFn,
 }
 
+/// 覆盖某个 host:port 在 known_hosts 中的旧密钥。
+///
+/// 先删除该主机所有匹配的旧条目，再追加新密钥；其它主机的条目、注释和空行保持不变。
+fn replace_known_hosts_key(
+    host: &str,
+    port: u16,
+    public_key: &russh::keys::PublicKey,
+    path: &std::path::Path,
+) -> Result<(), String> {
+    let old_entries = russh::keys::known_hosts::known_host_keys_path(host, port, path)
+        .map_err(|e| e.to_string())?;
+    if old_entries.is_empty() {
+        return russh::keys::known_hosts::learn_known_hosts_path(host, port, public_key, path)
+            .map_err(|e| e.to_string());
+    }
+
+    let remove_lines: HashSet<usize> = old_entries.into_iter().map(|(line, _)| line).collect();
+    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut updated = String::new();
+    // `known_host_keys_path` numbers non-comment lines only (comment lines are
+    // skipped without incrementing its counter), so map those numbers back to
+    // the real file lines the same way instead of using the enumerate index.
+    let mut logical_line = 1usize;
+    for line in content.lines() {
+        if line.as_bytes().first() == Some(&b'#') {
+            updated.push_str(line);
+            updated.push('\n');
+            continue;
+        }
+        if !remove_lines.contains(&logical_line) {
+            updated.push_str(line);
+            updated.push('\n');
+        }
+        logical_line += 1;
+    }
+    std::fs::write(path, updated).map_err(|e| e.to_string())?;
+    russh::keys::known_hosts::learn_known_hosts_path(host, port, public_key, path)
+        .map_err(|e| e.to_string())
+}
+
 pub struct ClientHandler {
     host: String,
     port: u16,
@@ -77,6 +121,7 @@ impl client::Handler for ClientHandler {
         server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         let server_public_key = server_public_key.public_key();
+        let mut changed = false;
         match russh::keys::check_known_hosts_path(
             &self.host,
             self.port,
@@ -85,13 +130,9 @@ impl client::Handler for ClientHandler {
         ) {
             Ok(true) => return Ok(true),
             Ok(false) => {} // 未知主机：走一次用户确认（TOFU）
-            Err(russh::keys::Error::KeyChanged { line }) => {
-                *self.rejection.lock().unwrap() = Some(format!(
-                    "主机密钥已变更（known_hosts 第 {line} 行）。可能存在中间人攻击；\
-                     如确认设备已更换密钥，请删除 {} 中对应条目后重试。",
-                    self.check.known_hosts.display()
-                ));
-                return Ok(false);
+            Err(russh::keys::Error::KeyChanged { .. }) => {
+                // 同 IP 更换设备/密钥：仍然弹确认框，由用户决定是否覆盖旧条目。
+                changed = true;
             }
             Err(e) => {
                 *self.rejection.lock().unwrap() =
@@ -103,6 +144,21 @@ impl client::Handler for ClientHandler {
         let fingerprint = server_public_key
             .fingerprint(russh::keys::ssh_key::HashAlg::Sha256)
             .to_string();
+        let previous_fingerprint = if changed {
+            russh::keys::known_hosts::known_host_keys_path(
+                &self.host,
+                self.port,
+                &self.check.known_hosts,
+            )
+            .ok()
+            .and_then(|keys| keys.into_iter().next())
+            .map(|(_, key)| {
+                key.fingerprint(russh::keys::ssh_key::HashAlg::Sha256)
+                    .to_string()
+            })
+        } else {
+            None
+        };
         let rx = self.check.gate.register(&self.check.session_id);
         let prompt = HostKeyPrompt {
             session_id: self.check.session_id.clone(),
@@ -111,6 +167,8 @@ impl client::Handler for ClientHandler {
             key_type: server_public_key.algorithm().as_str().to_string(),
             fingerprint,
             known_hosts: self.check.known_hosts.display().to_string(),
+            changed,
+            previous_fingerprint,
         };
         (self.check.prompt)(&prompt);
 
@@ -129,12 +187,23 @@ impl client::Handler for ClientHandler {
             return Ok(false);
         }
 
-        if let Err(e) = russh::keys::known_hosts::learn_known_hosts_path(
-            &self.host,
-            self.port,
-            &server_public_key,
-            &self.check.known_hosts,
-        ) {
+        let write_result: Result<(), String> = if changed {
+            replace_known_hosts_key(
+                &self.host,
+                self.port,
+                &server_public_key,
+                &self.check.known_hosts,
+            )
+        } else {
+            russh::keys::known_hosts::learn_known_hosts_path(
+                &self.host,
+                self.port,
+                &server_public_key,
+                &self.check.known_hosts,
+            )
+            .map_err(|e| e.to_string())
+        };
+        if let Err(e) = write_result {
             *self.rejection.lock().unwrap() =
                 Some(format!("写入 known_hosts 失败：{e}"));
             return Ok(false);
@@ -449,5 +518,121 @@ mod tests {
     fn unknown_decision_is_ignored() {
         let gate = HostKeyGate::default();
         assert!(!gate.resolve("missing", true));
+    }
+
+    #[test]
+    fn changed_host_key_replaces_old_entries_only() {
+        let dir = std::env::temp_dir().join(format!(
+            "xtshell-known-hosts-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("known_hosts");
+        let old_key = russh::keys::PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ",
+        )
+        .unwrap();
+        let new_key = russh::keys::PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X",
+        )
+        .unwrap();
+        let other_line = format!("other.example {}\n", new_key.to_openssh().unwrap());
+        let old_line = format!("[example.com]:2222 {}\n", old_key.to_openssh().unwrap());
+        std::fs::write(&path, format!("{other_line}# comment\n{old_line}{old_line}")).unwrap();
+
+        assert!(matches!(
+            russh::keys::known_hosts::check_known_hosts_path(
+                "example.com",
+                2222,
+                &new_key,
+                &path
+            ),
+            Err(russh::keys::Error::KeyChanged { .. })
+        ));
+        replace_known_hosts_key("example.com", 2222, &new_key, &path).unwrap();
+        assert!(russh::keys::known_hosts::check_known_hosts_path(
+            "example.com",
+            2222,
+            &new_key,
+            &path
+        )
+        .unwrap());
+        let updated = std::fs::read_to_string(&path).unwrap();
+        assert!(updated.contains("other.example "));
+        assert!(updated.contains("# comment"));
+        assert!(!updated.contains(&old_key.to_openssh().unwrap()));
+        assert_eq!(updated.lines().count(), 3);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn changed_host_key_prompts_with_old_fingerprint_and_overwrites_on_accept() {
+        use std::io::Write;
+
+        let dir = std::env::temp_dir().join(format!(
+            "xtshell-known-hosts-handler-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("known_hosts");
+        let old_key = russh::keys::PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ",
+        )
+        .unwrap();
+        let new_key = russh::keys::PublicKey::from_openssh(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA6rWI3G1sz07DnfFlrouTcysQlj2P+jpNSOEWD9OJ3X",
+        )
+        .unwrap();
+        let mut file = std::fs::File::create(&path).unwrap();
+        writeln!(file, "example.com {}", old_key.to_openssh().unwrap()).unwrap();
+        drop(file);
+
+        let gate = Arc::new(HostKeyGate::default());
+        let seen = Arc::new(Mutex::new(None::<HostKeyPrompt>));
+        let seen_for_prompt = seen.clone();
+        let prompt: HostKeyPromptFn = Arc::new(move |p| {
+            *seen_for_prompt.lock().unwrap() = Some(p.clone());
+        });
+        let mut handler = ClientHandler {
+            host: "example.com".into(),
+            port: 22,
+            check: HostKeyCheck {
+                known_hosts: path.clone(),
+                session_id: "s-changed".into(),
+                gate: gate.clone(),
+                prompt,
+            },
+            rejection: Arc::new(Mutex::new(None)),
+        };
+        let key = PublicKeyOrCertificate::from(new_key.clone());
+        let task = tokio::spawn(async move {
+            <ClientHandler as client::Handler>::check_server_key(&mut handler, &key).await
+        });
+
+        for _ in 0..200 {
+            if seen.lock().unwrap().is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let prompt = seen.lock().unwrap().clone().expect("host key prompt not sent");
+        assert!(prompt.changed);
+        assert_eq!(prompt.key_type, new_key.algorithm().as_str());
+        assert_eq!(
+            prompt.previous_fingerprint.as_deref(),
+            Some(old_key.fingerprint(russh::keys::ssh_key::HashAlg::Sha256).to_string().as_str())
+        );
+        assert!(gate.resolve("s-changed", true));
+        assert!(task.await.unwrap().unwrap());
+        assert!(russh::keys::known_hosts::check_known_hosts_path(
+            "example.com",
+            22,
+            &new_key,
+            &path
+        )
+        .unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

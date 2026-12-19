@@ -289,7 +289,6 @@ impl<'a> TerminalView<'a> {
                 continue;
             }
 
-            let is_app_cursor_mode = content.terminal_mode.contains(TermMode::APP_CURSOR);
             let is_wide_char = flags.contains(cell::Flags::WIDE_CHAR);
             let is_inverse = flags.contains(cell::Flags::INVERSE);
             let is_dim = flags.intersects(cell::Flags::DIM | cell::Flags::DIM_BOLD);
@@ -344,7 +343,12 @@ impl<'a> TerminalView<'a> {
                 });
             }
 
-            // Handle cursor rendering
+            // Handle cursor rendering. Some shells (notably after Tab
+            // completion on Linux/network devices) leave the cursor sitting
+            // on the final character. A block cursor must invert the glyph
+            // under it; otherwise foreground-on-foreground makes that letter
+            // look missing.
+            let mut cursor_text_color: Option<egui::Color32> = None;
             if content.grid.cursor.point == indexed.point {
                 let cursor_color = self.theme.get_color(content.cursor.fg);
                 shapes.push(Shape::Rect(RectShape::filled(
@@ -352,14 +356,12 @@ impl<'a> TerminalView<'a> {
                     CornerRadius::default(),
                     cursor_color,
                 )));
+                cursor_text_color = Some(if fg == cursor_color { bg } else { fg });
             }
 
             // Draw text content
             if indexed.c != ' ' && indexed.c != '\t' {
-                if content.grid.cursor.point == indexed.point && is_app_cursor_mode {
-                    std::mem::swap(&mut fg, &mut bg);
-                }
-
+                let text_color = cursor_text_color.unwrap_or(fg);
                 shapes.push(painter.fonts_mut(|c| {
                     Shape::text(
                         c,
@@ -370,7 +372,7 @@ impl<'a> TerminalView<'a> {
                         Align2::CENTER_TOP,
                         indexed.c,
                         self.font.font_type(),
-                        fg,
+                        text_color,
                     )
                 }));
             }

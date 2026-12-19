@@ -187,6 +187,9 @@ impl XtShellApp {
                             "auto-accept host key {}:{} -> resolved={resolved}",
                             prompt.host, prompt.port
                         );
+                        if resolved {
+                            self.focus_terminal = true;
+                        }
                     } else {
                         self.hostkey_prompts.push(prompt);
                     }

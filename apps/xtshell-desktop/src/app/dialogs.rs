@@ -456,25 +456,55 @@ impl XtShellApp {
         if let Some(prompt) = self.hostkey_prompts.first().cloned() {
             let mut open = true;
             let mut decision: Option<bool> = None;
-            egui::Window::new(tr("确认 SSH 主机密钥"))
-                .collapsible(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .resizable(false)
-                .default_width(460.0)
-                .open(&mut open)
-                .show(ctx, |ui| {
+            let changed = prompt.changed;
+            egui::Window::new(if changed {
+                tr("SSH 主机密钥已变更")
+            } else {
+                tr("确认 SSH 主机密钥")
+            })
+            .collapsible(false)
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .resizable(false)
+            .default_width(460.0)
+            .open(&mut open)
+            .show(ctx, |ui| {
+                if changed {
+                    ui.label(tf(
+                        "主机 {}:{} 返回的密钥与已保存的不同。",
+                        &[("", (prompt.host).to_string()), ("", (prompt.port).to_string())],
+                    ));
+                    if let Some(previous) = prompt.previous_fingerprint.as_deref() {
+                        ui.label(tf("已保存的指纹：{}", &[("", previous.to_string())]));
+                    }
+                    ui.label(tf(
+                        "新密钥指纹：{}",
+                        &[("", format!("{}  {}", prompt.key_type, prompt.fingerprint))],
+                    ));
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 170, 80),
+                        tr("可能存在中间人攻击。仅在确认设备已更换或设备密钥已更新时，才应覆盖已保存的密钥。"),
+                    );
+                } else {
                     ui.label(tf("首次连接到 {}:{}", &[("", (prompt.host).to_string()), ("", (prompt.port).to_string())]));
                     ui.label(format!("{}  {}", prompt.key_type, prompt.fingerprint));
                     ui.label(tr("接受后将写入 known_hosts 文件。"));
-                    dialog_footer(ui, |ui| {
-                        if dialog_button(ui, tr("接受"), true, true).clicked() {
-                            decision = Some(true);
-                        }
-                        if dialog_button(ui, tr("拒绝"), false, true).clicked() {
-                            decision = Some(false);
-                        }
-                    });
+                }
+                dialog_footer(ui, |ui| {
+                    if dialog_button(
+                        ui,
+                        if changed { tr("覆盖并继续连接") } else { tr("接受") },
+                        true,
+                        true,
+                    )
+                    .clicked()
+                    {
+                        decision = Some(true);
+                    }
+                    if dialog_button(ui, tr("拒绝"), false, true).clicked() {
+                        decision = Some(false);
+                    }
                 });
+            });
             if !open && decision.is_none() {
                 decision = Some(false);
             }
@@ -482,6 +512,12 @@ impl XtShellApp {
                 let resolved = self.core.host_key_gate.resolve(&prompt.session_id, accept);
                 log::info!("host key decision accept={accept} resolved={resolved}");
                 self.hostkey_prompts.remove(0);
+                if accept {
+                    // The confirmation window owned keyboard focus; hand it back to
+                    // the terminal as soon as the user confirms the key.
+                    self.focus_terminal = true;
+                }
+                ctx.request_repaint();
             }
         }
     }
