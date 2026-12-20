@@ -544,6 +544,7 @@ impl XtShellApp {
                             egui::TextEdit::singleline(&mut retry.password).password(true),
                         );
                     });
+                    ui.checkbox(&mut retry.remember_password, tr("记住密码"));
                     dialog_footer(ui, |ui| {
                         if dialog_button(ui, tr("重试"), true, true).clicked() {
                             submit = true;
@@ -569,6 +570,17 @@ impl XtShellApp {
                     ));
                     match result {
                         Ok(session_id) => {
+                            if retry.remember_password {
+                                self.pending_password_saves.insert(
+                                    session_id.clone(),
+                                    PendingPasswordSave {
+                                        profile_id: retry.profile_id.clone(),
+                                        password: retry.password.clone(),
+                                    },
+                                );
+                            } else {
+                                self.pending_password_saves.remove(&session_id);
+                            }
                             let old_index = self
                                 .tabs
                                 .iter()

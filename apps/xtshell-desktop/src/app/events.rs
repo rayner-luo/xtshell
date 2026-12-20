@@ -28,6 +28,12 @@ impl EventSink for EguiEventSink {
         });
     }
 
+    fn session_connected(&self, session_id: &str) {
+        self.push(CoreEvent::SessionConnected {
+            session_id: session_id.to_string(),
+        });
+    }
+
     fn session_error(&self, session_id: &str, message: &str) {
         log::warn!("session_error {session_id}: {message}");
         self.push(CoreEvent::SessionError {
@@ -144,6 +150,7 @@ impl XtShellApp {
                 }
                 CoreEvent::SessionState { session_id, state } => {
                     if state == "closed" {
+                        self.pending_password_saves.remove(&session_id);
                         if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
                             tab.closed = true;
                             tab.connected = false;
@@ -167,6 +174,7 @@ impl XtShellApp {
                     profile_id,
                     message,
                 } => {
+                    self.pending_password_saves.remove(&session_id);
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
                         tab.status = Some(tf("认证失败: {message}", &[("message", (message).to_string())]));
                         tab.closed = true;
@@ -174,13 +182,43 @@ impl XtShellApp {
                     }
                     if !profile_id.is_empty() {
                         let name = self.profile_name_by_id(&profile_id);
+                        let remember_password = self
+                            .profile_view_by_id(&profile_id)
+                            .map(|profile| profile.has_password)
+                            .unwrap_or(false);
                         self.auth_retry = Some(AuthRetry {
                             session_id,
                             profile_id,
                             name,
                             password: String::new(),
                             error: message,
+                            remember_password,
                         });
+                    }
+                }
+                CoreEvent::SessionConnected { session_id } => {
+                    if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
+                        tab.connected = true;
+                    }
+                    if let Some(pending) = self.pending_password_saves.remove(&session_id) {
+                        let profiles = self.profiles.clone();
+                        let profile_id = pending.profile_id;
+                        let password = pending.password;
+                        let profile_id_for_log = profile_id.clone();
+                        let result = self.rt.block_on(async move {
+                            profiles
+                                .lock()
+                                .await
+                                .set_profile_secret(&profile_id, Some(password), None, None)
+                        });
+                        match result {
+                            Ok(()) => log::info!(
+                                "saved new password for profile {profile_id_for_log}"
+                            ),
+                            Err(err) => log::warn!(
+                                "failed to save new password for profile {profile_id_for_log}: {err}"
+                            ),
+                        }
                     }
                 }
                 CoreEvent::HostKeyPrompt(prompt) => {

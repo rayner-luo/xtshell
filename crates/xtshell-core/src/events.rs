@@ -21,6 +21,8 @@ pub trait EventSink: Send + Sync + 'static {
     fn profiles_changed(&self);
     fn session_output(&self, session_id: &str, data: &[u8]);
     fn session_state(&self, session_id: &str, state: &str);
+    /// Called once the transport is fully connected (after SSH authentication).
+    fn session_connected(&self, _session_id: &str) {}
     fn session_error(&self, session_id: &str, message: &str);
     fn session_auth_failed(&self, session_id: &str, event: &AuthFailedEvent);
     fn host_key_prompt(&self, prompt: &HostKeyPrompt);

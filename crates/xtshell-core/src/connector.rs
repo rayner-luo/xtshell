@@ -104,6 +104,7 @@ pub async fn connect_session(
             let mut guard = mgr.lock().await;
             let _ = guard.attach_stream(&id, stream);
             drop(guard);
+            events.session_connected(&id);
             events.sessions_changed();
         }
         Err(e) => {

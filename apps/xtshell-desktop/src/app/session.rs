@@ -437,6 +437,7 @@ impl XtShellApp {
             return;
         }
         let tab = self.tabs.remove(index);
+        self.pending_password_saves.remove(&tab.session_id);
         if self
             .tab_rename
             .as_ref()

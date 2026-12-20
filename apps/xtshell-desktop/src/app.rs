@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use serde::{Deserialize, Serialize};
@@ -225,6 +225,7 @@ pub struct XtShellApp {
     network_dialog: bool,
     profile_form: Option<ProfileForm>,
     auth_retry: Option<AuthRetry>,
+    pending_password_saves: HashMap<String, PendingPasswordSave>,
     hostkey_prompts: Vec<HostKeyPrompt>,
     sftp: Option<SftpPanel>,
     zmodem_prompts: Vec<ZmodemPrompt>,
@@ -245,6 +246,7 @@ enum CoreEvent {
         profile_id: String,
         message: String,
     },
+    SessionConnected { session_id: String },
     HostKeyPrompt(HostKeyPrompt),
     SftpEntries {
         session_id: String,
@@ -334,6 +336,12 @@ struct AuthRetry {
     name: String,
     password: String,
     error: String,
+    remember_password: bool,
+}
+
+struct PendingPasswordSave {
+    profile_id: String,
+    password: String,
 }
 
 struct ProfileForm {
@@ -1094,6 +1102,7 @@ impl XtShellApp {
             network_dialog: false,
             profile_form: None,
             auth_retry: None,
+            pending_password_saves: HashMap::new(),
             hostkey_prompts: Vec::new(),
             sftp: None,
             zmodem_prompts: Vec::new(),
