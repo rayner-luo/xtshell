@@ -101,6 +101,7 @@ pub struct SessionManager {
 }
 
 pub type SharedManager = Arc<Mutex<SessionManager>>;
+pub type SharedTerminalStream = Arc<Mutex<Box<dyn TerminalStream>>>;
 
 /// 剥离 ANSI 转义序列与 C0 控制字符（保留 \n \r \t），用于生成可读日志。
 pub fn strip_ansi(data: &[u8]) -> Vec<u8> {
@@ -556,41 +557,21 @@ impl SessionManager {
         Ok(())
     }
 
+    pub fn stream_handle(&self, id: &str) -> AppResult<SharedTerminalStream> {
+        self.get(id)?
+            .stream
+            .clone()
+            .ok_or_else(|| AppError::Connection("not connected".into()))
+    }
+
     pub async fn send_input(&mut self, id: &str, data: &[u8]) -> AppResult<()> {
-        // 只短暂持有 SessionManager 的锁，拿到 stream 的共享句柄后立即释放。
-        // 串口驱动/网络写入可能长时间阻塞；若在 manager 锁内 await，其他会话、
-        // 关闭标签、重新连接都会一起卡住，UI 线程的 block_on 也会被拖死。
-        let stream = {
-            let s = self.get(id)?;
-            s.stream.clone()
-        }
-        .ok_or_else(|| AppError::Connection("not connected".into()))?;
-        let mut stream = stream.lock().await;
-        let started = std::time::Instant::now();
-        let result = stream.write(data).await;
-        let elapsed = started.elapsed();
-        if elapsed > std::time::Duration::from_secs(1) {
-            crate::applog::error(&format!(
-                "会话 {id} 写入耗时 {} ms",
-                elapsed.as_millis()
-            ));
-        }
-        result
+        let stream = self.stream_handle(id)?;
+        write_stream(&stream, id, data).await
     }
 
     pub async fn resize(&mut self, id: &str, cols: u32, rows: u32) -> AppResult<()> {
-        // 同上：不得在 manager 锁内 await 底层 I/O。
-        let stream = {
-            let s = self.get(id)?;
-            s.stream.clone()
-        }
-        .ok_or_else(|| AppError::Connection("not connected".into()))?;
-        let mut stream = stream.lock().await;
-        if let Err(e) = stream.resize(cols, rows).await {
-            crate::applog::error(&format!("调整终端尺寸 {cols}x{rows} 失败：{e}"));
-            return Err(e);
-        }
-        Ok(())
+        let stream = self.stream_handle(id)?;
+        resize_stream(&stream, cols, rows).await
     }
 
     pub fn inject_output_no_sink(&mut self, id: &str, data: &[u8]) -> AppResult<()> {
@@ -705,6 +686,59 @@ impl SessionManager {
     fn get_mut(&mut self, id: &str) -> AppResult<&mut Session> {
         self.sessions.get_mut(id).ok_or_else(|| AppError::SessionNotFound(id.into()))
     }
+}
+
+/// 不持有 SessionManager 锁，只持有会话自己的 stream 锁执行写入。
+/// 调用方必须先通过 stream_handle 克隆句柄并释放 manager 锁，再调用这里。
+async fn write_stream(
+    stream: &SharedTerminalStream,
+    id: &str,
+    data: &[u8],
+) -> AppResult<()> {
+    let mut stream = stream.lock().await;
+    let started = std::time::Instant::now();
+    let result = stream.write(data).await;
+    let elapsed = started.elapsed();
+    if elapsed > std::time::Duration::from_secs(1) {
+        crate::applog::error(&format!(
+            "会话 {id} 写入耗时 {} ms",
+            elapsed.as_millis()
+        ));
+    }
+    result
+}
+
+async fn resize_stream(
+    stream: &SharedTerminalStream,
+    cols: u32,
+    rows: u32,
+) -> AppResult<()> {
+    let mut stream = stream.lock().await;
+    if let Err(e) = stream.resize(cols, rows).await {
+        crate::applog::error(&format!("调整终端尺寸 {cols}x{rows} 失败：{e}"));
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// 应用层发送输入：manager 锁只用于取 stream 句柄，随后释放，再等待底层 I/O。
+pub async fn send_input_shared(
+    mgr: &SharedManager,
+    id: &str,
+    data: &[u8],
+) -> AppResult<()> {
+    let stream = { mgr.lock().await.stream_handle(id)? };
+    write_stream(&stream, id, data).await
+}
+
+pub async fn resize_shared(
+    mgr: &SharedManager,
+    id: &str,
+    cols: u32,
+    rows: u32,
+) -> AppResult<()> {
+    let stream = { mgr.lock().await.stream_handle(id)? };
+    resize_stream(&stream, cols, rows).await
 }
 
 #[cfg(test)]

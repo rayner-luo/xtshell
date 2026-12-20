@@ -327,9 +327,7 @@ fn temp_file_path(data_dir: &Path, id: &str, seq: u32, name: &str) -> PathBufRes
 type PathBufResult = Result<PathBuf, ()>;
 
 async fn write_wire(mgr: &SharedManager, id: &str, bytes: &[u8]) -> Result<(), AppError> {
-    mgr.lock()
-        .await
-        .send_input(id, bytes)
+    crate::session::manager::send_input_shared(mgr, id, bytes)
         .await
         .map_err(|e| AppError::Connection(e.to_string()))
 }

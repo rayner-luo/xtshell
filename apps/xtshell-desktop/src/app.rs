@@ -1030,7 +1030,6 @@ impl XtShellApp {
         let req_mgr = mgr.clone();
         rt.spawn(async move {
             while let Some(req) = req_rx.recv().await {
-                let mut guard = req_mgr.lock().await;
                 match req {
                     UiRequest::Input { session_id, data } => {
                         if data.is_empty() {
@@ -1040,12 +1039,27 @@ impl XtShellApp {
                             &session_id,
                             &String::from_utf8_lossy(&data),
                         );
-                        if let Err(err) = guard.send_input(&session_id, &data).await {
+                        // 不能持有 manager 锁等待串口写入：共享 helper 只借用句柄，
+                        // 取得后立即释放 manager 锁，串口卡住时关闭/重连仍可进行。
+                        if let Err(err) = xtshell_core::session::manager::send_input_shared(
+                            &req_mgr,
+                            &session_id,
+                            &data,
+                        )
+                        .await
+                        {
                             log::debug!("send_input {session_id}: {err}");
                         }
                     }
                     UiRequest::Resize { session_id, cols, rows } => {
-                        if let Err(err) = guard.resize(&session_id, cols, rows).await {
+                        if let Err(err) = xtshell_core::session::manager::resize_shared(
+                            &req_mgr,
+                            &session_id,
+                            cols,
+                            rows,
+                        )
+                        .await
+                        {
                             log::debug!("resize {session_id}: {err}");
                         }
                     }

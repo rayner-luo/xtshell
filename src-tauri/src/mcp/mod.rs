@@ -165,12 +165,13 @@ impl McpServer {
         Parameters(p): Parameters<SendParams>,
     ) -> Result<CallToolResult, ErrorData> {
         xtshell_core::zmodem::note_input(&p.session_id, &p.text);
-        self.mgr
-            .lock()
-            .await
-            .send_input(&p.session_id, p.text.as_bytes())
-            .await
-            .map_err(map_err)?;
+        xtshell_core::session::manager::send_input_shared(
+            &self.mgr,
+            &p.session_id,
+            p.text.as_bytes(),
+        )
+        .await
+        .map_err(map_err)?;
         Ok(tool_text("sent".into()))
     }
 

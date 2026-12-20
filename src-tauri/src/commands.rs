@@ -115,9 +115,7 @@ pub async fn send_input(
 ) -> Result<(), ApiError> {
     // 输入指令缓存（sz/rz 方向 hint），再直写流
     xtshell_core::zmodem::note_input(&id, &data);
-    mgr.lock()
-        .await
-        .send_input(&id, data.as_bytes())
+    xtshell_core::session::manager::send_input_shared(mgr.inner(), &id, data.as_bytes())
         .await
         .map_err(ApiError::from)
 }
@@ -129,9 +127,7 @@ pub async fn resize_session(
     cols: u32,
     rows: u32,
 ) -> Result<(), ApiError> {
-    mgr.lock()
-        .await
-        .resize(&id, cols, rows)
+    xtshell_core::session::manager::resize_shared(mgr.inner(), &id, cols, rows)
         .await
         .map_err(ApiError::from)
 }
