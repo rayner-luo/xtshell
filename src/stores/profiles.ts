@@ -185,9 +185,12 @@ export const useProfilesStore = defineStore("profiles", () => {
     // 重输后重连：先关掉上次认证失败的会话，否则每次重试都堆一个 ✗ 标签
     const failed = authRetrySessionId.value;
     authRetrySessionId.value = null;
+    let failedIndex = -1;
     if (failed) {
+      const sessionStore = useSessionStore();
+      failedIndex = sessionStore.sessions.findIndex((s) => s.id === failed);
       try {
-        await useSessionStore().close(failed);
+        await sessionStore.close(failed);
       } catch {
         /* 会话可能已被关闭 */
       }
@@ -195,9 +198,14 @@ export const useProfilesStore = defineStore("profiles", () => {
     try {
       const sessionId = await launchProfile(id, overrides);
       launchedFrom.value = { ...launchedFrom.value, [sessionId]: id };
+      const sessionStore = useSessionStore();
+      if (failedIndex >= 0) {
+        sessionStore.moveSession(sessionId, failedIndex);
+        sessionStore.setActive(sessionId);
+      }
       const profile = profiles.value.find((p) => p.id === id);
       if (profile?.encoding) {
-        useSessionStore().setEncoding(sessionId, profile.encoding as Encoding);
+        sessionStore.setEncoding(sessionId, profile.encoding as Encoding);
       }
     } catch (e) {
       fail(e);

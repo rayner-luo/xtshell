@@ -47,7 +47,9 @@ export const useSftpStore = defineStore("sftp", () => {
   /** 打开 SFTP 面板并确保连接（工具栏按钮与菜单共用入口） */
   async function openPanelAndConnect(id: string) {
     const { useSessionStore } = await import("./session");
-    useSessionStore().sftpPanelActive = true;
+    const sessionStore = useSessionStore();
+    sessionStore.sftpPanelActive = true;
+    sessionStore.sidebarCollapsed = false;
     const st = stateOf(id);
     if (!st.connected && !st.loading) {
       await connect(id);

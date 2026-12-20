@@ -33,7 +33,23 @@ export const useSessionStore = defineStore("session", () => {
   async function refresh() {
     const prev = sessions.value;
     const next = await listSessions();
-    sessions.value = next;
+    // 后端用 HashMap 保存会话，list 顺序不稳定；保留已有标签顺序，新会话追加到末尾。
+    const nextById = new Map(next.map((s) => [s.id, s]));
+    const ordered: SessionInfo[] = [];
+    for (const old of prev) {
+      const current = nextById.get(old.id);
+      if (current) {
+        ordered.push(current);
+        nextById.delete(old.id);
+      }
+    }
+    for (const s of next) {
+      if (nextById.has(s.id)) {
+        ordered.push(s);
+        nextById.delete(s.id);
+      }
+    }
+    sessions.value = ordered;
 
     // 新出现的会话（含 MCP/外部创建）自动激活，tab 随之可见
     const added = next.filter((s) => !prev.some((p) => p.id === s.id));
@@ -46,6 +62,15 @@ export const useSessionStore = defineStore("session", () => {
     if (activeId.value && !next.some((s) => s.id === activeId.value)) {
       activeId.value = next[next.length - 1]?.id ?? null;
     }
+  }
+
+  /** 认证重试后把新会话放回旧标签原来的位置。 */
+  function moveSession(id: string, index: number) {
+    const from = sessions.value.findIndex((s) => s.id === id);
+    if (from < 0) return;
+    const [item] = sessions.value.splice(from, 1);
+    const to = Math.max(0, Math.min(index, sessions.value.length));
+    sessions.value.splice(to, 0, item);
   }
 
   async function create(config: SessionConfig): Promise<string> {
@@ -100,6 +125,7 @@ export const useSessionStore = defineStore("session", () => {
     close,
     reconnect,
     setActive,
+    moveSession,
     toggleSidebar,
   };
 });

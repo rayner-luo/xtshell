@@ -1,6 +1,6 @@
 [package]
 name = "xtshell"
-version = "1.3.1"
+version = "1.3.2"
 description = "A Tauri App"
 authors = ["you"]
 edition = "2021"
@@ -19,7 +19,7 @@ tauri-build = { version = "2", features = [] }
 
 # 仅 examples/ 下的手工探针使用（serial_probe / ssh_probe）
 [dev-dependencies]
-russh = { version = "0.61", features = ["des"] }
+russh = { version = "0.65", features = ["des"] }
 tokio-serial = "5"
 
 [dependencies]
@@ -52,4 +52,3 @@ strip = true
 # 本地补丁：放宽 mpint 校验，兼容老式交换机主机密钥（详见 vendor/ssh-encoding/src/mpint.rs 注释）
 [patch.crates-io]
 ssh-encoding = { path = "vendor/ssh-encoding" }
-russh = { path = "vendor/russh" }

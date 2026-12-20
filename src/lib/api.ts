@@ -125,6 +125,8 @@ export interface SshHostKeyPrompt {
   key_type: string;
   fingerprint: string;
   known_hosts: string;
+  changed: boolean;
+  previous_fingerprint?: string | null;
 }
 
 export const sshHostKeyDecision = (id: string, accept: boolean) =>

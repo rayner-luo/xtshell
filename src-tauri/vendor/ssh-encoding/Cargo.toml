@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.85"
 name = "ssh-encoding"
-version = "0.3.0-rc.9"
+version = "0.3.0"
 authors = ["RustCrypto Developers"]
 build = false
 autolib = false
@@ -118,7 +118,7 @@ version = "0.3"
 optional = true
 
 [dependencies.zeroize]
-version = "1"
+version = "1.8"
 optional = true
 default-features = false
 

@@ -25,10 +25,12 @@ pub fn run() {
         .setup(move |app| {
             // 原生弹出（select 下拉等）默认浅色，与默认主题一致；
             // 深色用户由前端加载后经 set_native_theme 切换。
-            let dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("xtshell-fallback"));
+            let dir = std::env::var("XTSHELL_DATA_DIR")
+                .ok()
+                .filter(|dir| !dir.trim().is_empty())
+                .map(std::path::PathBuf::from)
+                .or_else(|| app.path().app_data_dir().ok())
+                .unwrap_or_else(|| std::env::temp_dir().join("xtshell-fallback"));
             // 启动日志先就位：后续初始化结果、MCP 绑定失败等才有地方落盘，
             // 用户可在「日志」菜单直接看到（GUI 程序没有控制台）。
             applog::init(&dir);
@@ -62,8 +64,12 @@ pub fn run() {
             let mgr2 = mgr.clone();
             let profiles2 = app.state::<SharedProfiles>().inner().clone();
             let runtime2 = runtime.clone();
+            let mcp_port = std::env::var("XTSHELL_MCP_PORT")
+                .ok()
+                .and_then(|value| value.parse::<u16>().ok())
+                .unwrap_or(9567);
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = mcp::serve_mcp(mgr2, profiles2, runtime2, 9567).await {
+                if let Err(e) = mcp::serve_mcp(mgr2, profiles2, runtime2, mcp_port).await {
                     applog::error(&format!("MCP 服务启动失败: {e}"));
                     eprintln!("mcp server failed: {e}");
                 }

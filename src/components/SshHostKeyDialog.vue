@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref } from "vue";
+import { onMounted, onBeforeUnmount, nextTick, ref } from "vue";
 import { onSshHostKeyPrompt, sshHostKeyDecision, type SshHostKeyPrompt } from "../lib/api";
+import { getTerminalActions } from "../lib/terminalBus";
 
 // 多个 SSH 会话可能同时等待确认：按到达顺序排队，逐个裁决
 const queue = ref<SshHostKeyPrompt[]>([]);
@@ -18,6 +19,11 @@ async function decide(accept: boolean) {
     await sshHostKeyDecision(p.session_id, accept).catch(() => {});
   }
   next();
+  if (accept && p) {
+    await nextTick();
+    // 对话框按钮拿到过键盘焦点；确认后把焦点还给对应终端。
+    if (!current.value) getTerminalActions(p.session_id)?.focus();
+  }
 }
 
 onMounted(async () => {
@@ -38,29 +44,54 @@ onBeforeUnmount(() => {
     <div v-if="current" class="overlay">
       <div class="dialog">
         <div class="dialog-header">
-          <span class="dialog-title">确认主机身份</span>
+          <span class="dialog-title">
+            {{ current.changed ? "SSH 主机密钥已变更" : "确认主机身份" }}
+          </span>
         </div>
         <div class="dialog-body">
           <div class="target-line">{{ current.host }}:{{ current.port }}</div>
-          <div class="hint-text">
-            这是首次连接该主机，请核对服务器指纹是否与预期一致。接受后会记录到
-            known_hosts，后续连接将自动校验。
-          </div>
-          <div class="fp-block">
-            <div class="fp-row">
-              <span class="fp-label">算法</span>
-              <span class="fp-value">{{ current.key_type }}</span>
+          <template v-if="current.changed">
+            <div class="hint-text warning">
+              主机返回的密钥与已保存的不同。可能存在中间人攻击，仅在确认设备已更换或设备密钥已更新时，才应覆盖已保存的密钥。
             </div>
-            <div class="fp-row">
-              <span class="fp-label">指纹</span>
-              <span class="fp-value">{{ current.fingerprint }}</span>
+            <div class="fp-block">
+              <div v-if="current.previous_fingerprint" class="fp-row">
+                <span class="fp-label">旧指纹</span>
+                <span class="fp-value">{{ current.previous_fingerprint }}</span>
+              </div>
+              <div class="fp-row">
+                <span class="fp-label">新指纹</span>
+                <span class="fp-value">{{ current.fingerprint }}</span>
+              </div>
+              <div class="fp-row">
+                <span class="fp-label">算法</span>
+                <span class="fp-value">{{ current.key_type }}</span>
+              </div>
             </div>
-          </div>
+          </template>
+          <template v-else>
+            <div class="hint-text">
+              这是首次连接该主机，请核对服务器指纹是否与预期一致。接受后会记录到
+              known_hosts，后续连接将自动校验。
+            </div>
+            <div class="fp-block">
+              <div class="fp-row">
+                <span class="fp-label">算法</span>
+                <span class="fp-value">{{ current.key_type }}</span>
+              </div>
+              <div class="fp-row">
+                <span class="fp-label">指纹</span>
+                <span class="fp-value">{{ current.fingerprint }}</span>
+              </div>
+            </div>
+          </template>
           <div class="hint-text">{{ current.known_hosts }}</div>
         </div>
         <div class="dialog-footer">
           <button class="btn" @click="decide(false)">取消</button>
-          <button class="btn primary" @click="decide(true)">接受并连接</button>
+          <button class="btn primary" @click="decide(true)">
+            {{ current.changed ? "覆盖并继续连接" : "接受并连接" }}
+          </button>
         </div>
       </div>
     </div>
@@ -124,7 +155,7 @@ onBeforeUnmount(() => {
 }
 
 .fp-label {
-  width: 40px;
+  width: 46px;
   flex-shrink: 0;
   color: var(--text-faint);
 }
@@ -140,6 +171,11 @@ onBeforeUnmount(() => {
   line-height: 1.6;
   color: var(--text-muted);
   word-break: break-all;
+}
+
+.hint-text.warning {
+  margin-bottom: 10px;
+  color: var(--warning);
 }
 
 .dialog-footer {
