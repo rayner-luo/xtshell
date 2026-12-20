@@ -169,10 +169,13 @@ impl XtShellApp {
                 } => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.session_id == session_id) {
                         tab.status = Some(tf("认证失败: {message}", &[("message", (message).to_string())]));
+                        tab.closed = true;
+                        tab.connected = false;
                     }
                     if !profile_id.is_empty() {
                         let name = self.profile_name_by_id(&profile_id);
                         self.auth_retry = Some(AuthRetry {
+                            session_id,
                             profile_id,
                             name,
                             password: String::new(),

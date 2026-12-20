@@ -329,6 +329,7 @@ enum ProfileTreeAction {
 }
 
 struct AuthRetry {
+    session_id: String,
     profile_id: String,
     name: String,
     password: String,

@@ -569,15 +569,28 @@ impl XtShellApp {
                     ));
                     match result {
                         Ok(session_id) => {
-                            let title = tf("SSH 档案 {}", &[("", (retry.name).to_string())]);
-                            self.push_tab(ctx, session_id, title, "ssh");
+                            let old_index = self
+                                .tabs
+                                .iter()
+                                .position(|tab| tab.session_id == retry.session_id);
+                            let new_index = if let Some(index) = old_index {
+                                let title = self.tabs[index].title.clone();
+                                let protocol = self.tabs[index].protocol.clone();
+                                self.replace_tab_session(ctx, index, session_id, title, &protocol);
+                                index
+                            } else {
+                                let title = tf("SSH 档案 {}", &[("", (retry.name).to_string())]);
+                                self.push_tab(ctx, session_id, title, "ssh");
+                                self.tabs.len().saturating_sub(1)
+                            };
                             if let Some(view) = self.profile_view_by_id(&retry.profile_id) {
-                                if let Some(tab) = self.tabs.last_mut() {
+                                if let Some(tab) = self.tabs.get_mut(new_index) {
                                     tab.profile_id = Some(retry.profile_id.clone());
                                     tab.apply_profile_view(&view);
                                 }
                             }
                             self.status.clear();
+                            ctx.request_repaint();
                         }
                         Err(err) => {
                             retry.error = tf("重试失败: {err}", &[("err", (err).to_string())]);

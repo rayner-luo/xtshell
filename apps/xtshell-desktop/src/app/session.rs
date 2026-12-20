@@ -2,13 +2,13 @@ use super::*;
 use super::theme::{dialog_button, dialog_footer};
 
 impl XtShellApp {
-    pub(super) fn push_tab(
+    fn new_tab(
         &mut self,
         ctx: &egui::Context,
         session_id: String,
         title: String,
         protocol: &str,
-    ) {
+    ) -> Tab {
         let ui_id = self.next_ui_id;
         self.next_ui_id += 1;
         let (term_input_tx, term_input_rx) = mpsc::channel::<Vec<u8>>();
@@ -16,7 +16,7 @@ impl XtShellApp {
         let backend = TerminalBackend::new(ui_id, ctx.clone(), term_input_tx, event_tx);
         let encoding = self.defaults.encoding.clone();
         let decoder = decoder_for_encoding(&encoding);
-        self.tabs.push(Tab {
+        Tab {
             session_id,
             protocol: protocol.to_string(),
             title,
@@ -37,8 +37,51 @@ impl XtShellApp {
             resize_retry: false,
             status: None,
             network_status: None,
-        });
+        }
+    }
+
+    pub(super) fn push_tab(
+        &mut self,
+        ctx: &egui::Context,
+        session_id: String,
+        title: String,
+        protocol: &str,
+    ) {
+        let tab = self.new_tab(ctx, session_id, title, protocol);
+        self.tabs.push(tab);
         self.active = self.tabs.len() - 1;
+        self.focus_terminal = true;
+    }
+
+    /// Replace a failed-auth tab with a fresh terminal in the same position.
+    /// The old session is closed through the normal close path; appearance and
+    /// profile metadata from the old tab are carried over.
+    pub(super) fn replace_tab_session(
+        &mut self,
+        ctx: &egui::Context,
+        index: usize,
+        session_id: String,
+        title: String,
+        protocol: &str,
+    ) {
+        let Some(old) = self.tabs.get(index) else {
+            return;
+        };
+        let encoding = old.encoding.clone();
+        let font_family = old.font_family.clone();
+        let font_size = old.font_size;
+        let color_scheme = old.color_scheme.clone();
+        let profile_id = old.profile_id.clone();
+        self.close_tab(index);
+        let insert_at = index.min(self.tabs.len());
+        let mut tab = self.new_tab(ctx, session_id, title, protocol);
+        tab.set_encoding(&encoding);
+        tab.font_family = font_family;
+        tab.font_size = font_size;
+        tab.color_scheme = color_scheme;
+        tab.profile_id = profile_id;
+        self.tabs.insert(insert_at, tab);
+        self.active = insert_at;
         self.focus_terminal = true;
     }
 
