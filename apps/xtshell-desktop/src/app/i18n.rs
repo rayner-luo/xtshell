@@ -245,7 +245,7 @@ fn table(zh: &str) -> Option<(&'static str, &'static str)> {
         "本地 Shell {}" => Some(("本地 Shell {}", "Local Shell {}")),
         "保存档案失败: {err}" => Some(("保存檔案失敗: {err}", "Failed to save profile: {err}")),
         "启动档案失败: {err}" => Some(("啟動檔案失敗: {err}", "Failed to start profile: {err}")),
-        "档案已保存：{name}" => Some(("檔案已保存：{name}", "Profile saved: {name}")),
+        "配置文件已保存" => Some(("設定檔已儲存", "Configuration saved")),
         "保存失败: {err}" => Some(("保存失敗: {err}", "Save failed: {err}")),
         "档案已删除" => Some(("檔案已刪除", "Profile deleted")),
         "删除档案失败: {err}" => Some(("刪除檔案失敗: {err}", "Failed to delete profile: {err}")),
