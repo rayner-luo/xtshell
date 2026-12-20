@@ -85,8 +85,8 @@ pub async fn close_session(
         .take_for_close(&id)
         .map_err(ApiError::from)?;
     runtime.host_key_gate.cancel(&id);
-    if let Some(mut stream) = stream {
-        stream.close().await.map_err(ApiError::from)?;
+    if let Some(stream) = stream {
+        stream.lock().await.close().await.map_err(ApiError::from)?;
     }
     runtime.events.sessions_changed();
     Ok(())

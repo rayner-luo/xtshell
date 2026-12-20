@@ -88,7 +88,7 @@ pub struct Session {
     pub config: SessionConfig,
     pub state: SessionState,
     pub buffer: OutputBuffer,
-    pub stream: Option<Box<dyn TerminalStream>>,
+    pub stream: Option<Arc<Mutex<Box<dyn TerminalStream>>>>,
     pub log_file: Option<std::sync::Mutex<std::fs::File>>,
     pub log_path: Option<String>,
     /// 会话日志的行模型（把输出整理成终端所见的样子）
@@ -551,27 +551,41 @@ impl SessionManager {
 
     pub fn attach_stream(&mut self, id: &str, stream: Box<dyn TerminalStream>) -> AppResult<()> {
         let s = self.get_mut(id)?;
-        s.stream = Some(stream);
+        s.stream = Some(Arc::new(Mutex::new(stream)));
         s.state = SessionState::Connected;
         Ok(())
     }
 
     pub async fn send_input(&mut self, id: &str, data: &[u8]) -> AppResult<()> {
-        let s = self.get_mut(id)?;
-        match s.stream.as_mut() {
-            Some(stream) => stream.write(data).await,
-            None => Err(AppError::Connection("not connected".into())),
+        // 只短暂持有 SessionManager 的锁，拿到 stream 的共享句柄后立即释放。
+        // 串口驱动/网络写入可能长时间阻塞；若在 manager 锁内 await，其他会话、
+        // 关闭标签、重新连接都会一起卡住，UI 线程的 block_on 也会被拖死。
+        let stream = {
+            let s = self.get(id)?;
+            s.stream.clone()
         }
+        .ok_or_else(|| AppError::Connection("not connected".into()))?;
+        let mut stream = stream.lock().await;
+        let started = std::time::Instant::now();
+        let result = stream.write(data).await;
+        let elapsed = started.elapsed();
+        if elapsed > std::time::Duration::from_secs(1) {
+            crate::applog::error(&format!(
+                "会话 {id} 写入耗时 {} ms",
+                elapsed.as_millis()
+            ));
+        }
+        result
     }
 
     pub async fn resize(&mut self, id: &str, cols: u32, rows: u32) -> AppResult<()> {
-        let s = self.get_mut(id)?;
-        // 会话尚未建立（stream 为空）时必须报错：前端依赖这个返回判断行列数
-        // 是否真的下发成功，否则会把「没生效」当成成功而停止重试。
-        let stream = s
-            .stream
-            .as_mut()
-            .ok_or_else(|| AppError::Connection("not connected".into()))?;
+        // 同上：不得在 manager 锁内 await 底层 I/O。
+        let stream = {
+            let s = self.get(id)?;
+            s.stream.clone()
+        }
+        .ok_or_else(|| AppError::Connection("not connected".into()))?;
+        let mut stream = stream.lock().await;
         if let Err(e) = stream.resize(cols, rows).await {
             crate::applog::error(&format!("调整终端尺寸 {cols}x{rows} 失败：{e}"));
             return Err(e);
@@ -648,7 +662,7 @@ impl SessionManager {
     /// 移出会话并返回其终端流（同步操作，不跨 await）。
     /// 调用方须先释放 manager 锁，再 await `stream.close()`，
     /// 避免全局锁被慢速网络关闭阻塞。
-    pub fn take_for_close(&mut self, id: &str) -> AppResult<Option<Box<dyn TerminalStream>>> {
+    pub fn take_for_close(&mut self, id: &str) -> AppResult<Option<Arc<Mutex<Box<dyn TerminalStream>>>>> {
         let mut s = self
             .sessions
             .remove(id)
@@ -721,8 +735,8 @@ mod tests {
         let mut mgr = SessionManager::new(64);
         let id = mgr.create(SessionConfig::ssh("h", 22, "u", Some("p".into()), None));
         assert_eq!(mgr.list().len(), 1);
-        if let Some(mut stream) = mgr.take_for_close(&id).unwrap() {
-            stream.close().await.unwrap();
+        if let Some(stream) = mgr.take_for_close(&id).unwrap() {
+            stream.lock().await.close().await.unwrap();
         }
         assert!(mgr.list().is_empty());
     }

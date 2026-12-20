@@ -454,17 +454,20 @@ impl XtShellApp {
         let mgr = self.mgr.clone();
         let gate = self.core.host_key_gate.clone();
         let session_id = tab.session_id.clone();
+        xtshell_core::applog::info(&format!("关闭会话标签: {session_id}"));
         self.rt.spawn(async move {
             gate.cancel(&session_id);
             let stream = {
                 let mut guard = mgr.lock().await;
                 guard.take_for_close(&session_id)
             };
+            xtshell_core::applog::info(&format!("会话已从管理器移除: {session_id}"));
             match stream {
-                Ok(Some(mut stream)) => {
-                    if let Err(err) = stream.close().await {
+                Ok(Some(stream)) => {
+                    if let Err(err) = stream.lock().await.close().await {
                         log::debug!("close {session_id}: {err}");
                     }
+                    xtshell_core::applog::info(&format!("会话流已关闭: {session_id}"));
                 }
                 Ok(None) => {}
                 Err(err) => log::debug!("take_for_close {session_id}: {err}"),

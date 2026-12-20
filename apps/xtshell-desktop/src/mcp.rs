@@ -122,8 +122,8 @@ impl McpServer {
             .take_for_close(&p.session_id)
             .map_err(map_err)?;
         self.runtime.host_key_gate.cancel(&p.session_id);
-        if let Some(mut stream) = stream {
-            stream.close().await.map_err(map_err)?;
+        if let Some(stream) = stream {
+            stream.lock().await.close().await.map_err(map_err)?;
         }
         self.runtime.events.sessions_changed();
         Ok(tool_text("closed".into()))
