@@ -40,6 +40,8 @@ watch(open_, (v) => {
     privateKey.value = "";
     // 重输已保存凭据时默认勾选「记住」：否则档案里那份过期的会留下，下次照旧失败
     remember.value = isRetry.value;
+    // 上一次提交后弹框关闭时提交状态仍是 true；再次弹出必须恢复，否则「连接」按钮不可点
+    submitting.value = false;
   }
 });
 
@@ -89,6 +91,7 @@ async function connect() {
   } catch {
     /* 保存失败不影响连接 */
   }
+  submitting.value = false;
   void store.doLaunch(id, overrides);
 }
 

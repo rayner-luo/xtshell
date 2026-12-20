@@ -7,13 +7,13 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 当前版本：**2.0.2** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
 
-> **版本选择**：Windows Server 2016 / 无可用图形适配器的 RDP 环境请使用 1.x 版本（Tauri + WebView2），最新版 [v1.3.2](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.2)。2.0 使用 wgpu，需要可用的图形适配器。
+> **版本选择**：Windows Server 2016 / 无可用图形适配器的 RDP 环境请使用 1.x 版本（Tauri + WebView2），最新版 [v1.3.3](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3)。2.0 使用 wgpu，需要可用的图形适配器。
 
 ## 界面预览
 
 ![xtshell 1.3.2 主界面](docs/screenshots/main.png)
 
-*1.3.2：左侧目录树与 2.0.2 一致，会话、SFTP 和收起按钮集中在左侧竖栏。*
+*左侧目录树与 2.0.2 一致，会话、SFTP 和收起按钮集中在左侧竖栏。*
 
 ## 功能
 
@@ -69,7 +69,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 | RHEL / Fedora arm64 | `xtshell-<version>-1.aarch64.rpm` | glibc ≥ 2.35 |
 
 - Windows 便携版是单个 exe，不需要单独安装运行时。Windows 默认使用 DirectX 12 渲染，DX12 启动失败时会自动尝试 OpenGL 回退；也可在 cmd/PowerShell 中设置 `WGPU_BACKEND=gl` 强制使用 OpenGL。启动失败时会弹出错误提示，详细信息写入数据目录下的 `xtshell.log`。
-- Windows Server 2016 的 RDP 会话通常没有可用的图形适配器，不在 2.0 支持范围内；此类环境请使用 [1.x 版本](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.2)（Tauri + WebView2）。
+- Windows Server 2016 的 RDP 会话通常没有可用的图形适配器，不在 2.0 支持范围内；此类环境请使用 [1.x 版本](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3)（Tauri + WebView2）。
 - Linux 包要求 **glibc ≥ 2.35**（Ubuntu 22.04+、Debian 12+、Fedora 36+ 等）；运行环境需有可用的 X11 或 Wayland 桌面会话。
 - macOS 包仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键选择「打开」。
 - 每个 Release 附带 `SHA256SUMS.txt`，可用于核对下载文件的 SHA-256。
