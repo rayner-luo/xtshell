@@ -77,16 +77,44 @@ pub async fn connect_session(
         )
         .await
         .map(|s| Box::new(s) as Box<dyn TerminalStream>),
-        "serial" => serial::SerialConn::open(
-            &cfg.serial_port.clone().unwrap_or_default(),
-            cfg.baud_rate.unwrap_or(9600),
-            cfg.data_bits,
-            cfg.stop_bits,
-            cfg.parity.as_deref(),
-            sink,
-            closed,
-        )
-        .map(|s| Box::new(s) as Box<dyn TerminalStream>),
+        "serial" => {
+            // Windows 串口驱动（尤其蓝牙虚拟 COM）的 CreateFile/SetCommState
+            // 可能长时间阻塞。不能把它直接放在 Tokio worker 上：阻塞两个 worker
+            // 后，egui 线程里的 rt.block_on(档案启动) 也会卡住，表现为程序无响应。
+            // 放到 blocking 线程池，并给 UI 一个明确的超时错误。
+            let path = cfg.serial_port.clone().unwrap_or_default();
+            let task_path = path.clone();
+            let baud = cfg.baud_rate.unwrap_or(9600);
+            let data_bits = cfg.data_bits;
+            let stop_bits = cfg.stop_bits;
+            let parity = cfg.parity.clone();
+            let opened = tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                tokio::task::spawn_blocking(move || {
+                    serial::SerialConn::open(
+                        &task_path,
+                        baud,
+                        data_bits,
+                        stop_bits,
+                        parity.as_deref(),
+                        sink,
+                        closed,
+                    )
+                }),
+            )
+            .await;
+            match opened {
+                Ok(Ok(result)) => {
+                    result.map(|s| Box::new(s) as Box<dyn TerminalStream>)
+                }
+                Ok(Err(err)) => Err(AppError::Connection(format!(
+                    "串口打开任务失败: {err}"
+                ))),
+                Err(_) => Err(AppError::Connection(format!(
+                    "打开串口 {path} 超时（10 秒）"
+                ))),
+            }
+        }
         "local" => local::LocalPtyStream::open(
             cfg.shell.as_deref(),
             cfg.shell_args.as_deref(),
