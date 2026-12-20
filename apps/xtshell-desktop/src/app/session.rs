@@ -283,13 +283,14 @@ impl XtShellApp {
         };
         let profiles = self.profiles.clone();
         let folder = req.folder.clone();
+        let saved_name = req.name.clone();
         let result = self.rt.block_on(async move {
             profiles.lock().await.upsert_session(req)
         });
         match result {
             Ok(id) => {
                 log::info!("profile saved: {id}");
-                self.status = tf("档案已保存: {id}", &[("id", (id).to_string())]);
+                self.status = tf("档案已保存：{name}", &[("name", saved_name)]);
                 self.profile_form = None;
                 if let Some(folder) = folder {
                     self.expanded_folders.insert(folder);
