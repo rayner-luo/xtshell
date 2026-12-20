@@ -5,7 +5,7 @@
 xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或 Electron；终端控件基于 `alacritty_terminal`（Rust 版）。
 连接协议、会话、档案、SFTP、ZMODEM 等能力集中在无 UI 依赖的 `xtshell-core` 中，由原生应用、终端控件和核心库分层实现。
 
-当前版本：**2.0.1** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
+当前版本：**2.0.2** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
 
 ## 功能
 
@@ -48,7 +48,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 ## 下载与安装
 
-最新版本：**2.0.1**。文件可从 [Releases 页面](https://github.com/rayner-luo/xtshell/releases/latest) 下载，各文件命名如下（`<version>` 为版本号）：
+最新版本：**2.0.2**。文件可从 [Releases 页面](https://github.com/rayner-luo/xtshell/releases/latest) 下载，各文件命名如下（`<version>` 为版本号）：
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
@@ -114,11 +114,11 @@ cargo test
 
 ### 发布新版本
 
-推送 `v2.*` 格式的标签会触发 [Release 2.0](.github/workflows/release.yml) 工作流：依次构建 Windows x64、Linux x64/arm64、macOS x64/arm64 的产物，所有构建任务完成后自动创建或更新 GitHub Release，并生成 `SHA256SUMS.txt`。标签版本必须与 `apps/xtshell-desktop/Cargo.toml` 中的 `version` 一致。
+推送 `v2.*` 格式的标签会触发 [Release](.github/workflows/release.yml) 工作流：依次构建 Windows x64、Linux x64/arm64、macOS x64/arm64 的产物，所有构建任务完成后自动创建或更新 GitHub Release，并生成 `SHA256SUMS.txt`。标签版本必须与 `apps/xtshell-desktop/Cargo.toml` 中的 `version` 一致。
 
 ```bash
-git tag -a v2.0.1 -m 'xtshell 2.0.1'
-git push origin v2.0.1
+git tag -a v2.0.2 -m 'Release v2.0.2'
+git push origin v2.0.2
 ```
 
 Windows 交叉构建、脚本打包和发布产物命名的细节见 [2.0 应用开发文档](apps/xtshell-desktop/README.md)。
@@ -137,12 +137,14 @@ docs/                     设计文档与截图
 
 2.0 应用源码位于 `apps/xtshell-desktop/src/app/`，按功能拆分为菜单、侧栏、终端、对话框、SFTP、设置、主题等模块；详细架构与已实现功能清单见 [应用开发文档](apps/xtshell-desktop/README.md)。
 
-## 最近更新（2.0.1）
+## 最近更新（2.0.2）
 
-- 修复部分 SSH 设备（如华为交换机）因返回非规范 ECDSA 主机密钥签名导致的 `mpint encoding invalid` 连接失败。
-- 修复侧栏目录内联重命名时中文输入法无法激活的问题。
-- 恢复左侧会话树的 1.0 青蓝色线框文件夹图标。
-- 在 macOS 上使用矢量线条绘制会话标签关闭按钮，不再依赖缺失字体字形。
+- 修复 SSH 主机密钥确认后键盘焦点未回到终端的问题。
+- 主机密钥变更时不再要求手动删除 known_hosts：显示旧/新密钥指纹并允许确认覆盖后继续连接。
+- 修复终端 Tab 补全后最后一个字符被光标遮挡的问题；终端光标改为闪烁显示。
+- 修复 SSH 认证失败后重新输入密码会新开标签的问题，现在复用当前标签。
+- 认证失败弹窗新增“记住密码”选项；认证成功后用新密码替换档案中保存的旧密码。
+- Windows 默认使用 DirectX 12 渲染，避免部分 Vulkan 驱动导致启动崩溃。
 
 更多变更与历史版本见 [Releases](https://github.com/rayner-luo/xtshell/releases)。
 
