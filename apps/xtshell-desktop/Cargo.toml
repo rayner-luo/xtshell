@@ -30,3 +30,7 @@ xtshell-terminal = { path = "../../crates/xtshell-terminal" }
 
 [build-dependencies]
 tauri-winres = "0.3"
+
+# Local patch: explicitly enumerate WARP when DXGI reports no adapters (RDP/GPU-less Windows).
+[patch.crates-io]
+wgpu-hal = { path = "../../vendor/wgpu-hal" }
