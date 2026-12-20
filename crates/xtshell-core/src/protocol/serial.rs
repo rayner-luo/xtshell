@@ -9,6 +9,15 @@ use crate::protocol::{ClosedSignal, OutputSink, TerminalStream};
 
 use std::sync::Mutex;
 
+#[cfg(windows)]
+use std::os::windows::io::AsRawHandle;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn CancelIoEx(h_file: *mut core::ffi::c_void, lp_overlapped: *mut core::ffi::c_void) -> i32;
+}
+
 /// 串口枚举结果（供 UI 层展示）。
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct SerialPortInfo {
@@ -46,6 +55,9 @@ pub struct SerialConn {
     writer: Option<SerialWriter>,
     close_notify: Arc<Notify>,
     win_close_flag: Arc<std::sync::atomic::AtomicBool>,
+    /// Windows 原始句柄（仅用于关闭时 CancelIoEx 打断阻塞 I/O）。
+    #[cfg_attr(not(windows), allow(dead_code))]
+    raw_handle: Option<usize>,
 }
 
 impl SerialConn {
@@ -97,6 +109,10 @@ impl SerialConn {
             .open_native_async()
         {
             Ok(stream) => {
+                #[cfg(windows)]
+                let raw_handle = Some(stream.as_raw_handle() as usize);
+                #[cfg(not(windows))]
+                let raw_handle = None;
                 let (mut read_half, write_half) = tokio::io::split(stream);
                 let reader_close = close_notify.clone();
                 tokio::spawn(async move {
@@ -123,6 +139,7 @@ impl SerialConn {
                     writer: Some(SerialWriter::Tokio(write_half)),
                     close_notify,
                     win_close_flag,
+                    raw_handle,
                 })
             }
             Err(primary_err) => {
@@ -144,10 +161,18 @@ impl SerialConn {
                             )
                             .as_bytes(),
                         );
+                        #[cfg(windows)]
+                        let raw_handle = writer
+                            .lock()
+                            .ok()
+                            .map(|file| file.as_raw_handle() as usize);
+                        #[cfg(not(windows))]
+                        let raw_handle = None;
                         Ok(SerialConn {
                             writer: Some(SerialWriter::Std(writer)),
                             close_notify,
                             win_close_flag,
+                            raw_handle,
                         })
                     }
                     Err(_) => Err(AppError::Connection(format!("{path}: {primary_err}"))),
@@ -181,6 +206,18 @@ impl TerminalStream for SerialConn {
             }
         }
         Ok(())
+    }
+
+    fn cancel_io(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        #[cfg(windows)]
+        if let Some(raw) = self.raw_handle {
+            return Some(Arc::new(move || unsafe {
+                // 取消该 COM 句柄上挂起的读写，让阻塞的 write 立刻返回；
+                // 否则 close 会一直等 stream 锁，旧 COM 句柄无法释放。
+                CancelIoEx(raw as *mut core::ffi::c_void, std::ptr::null_mut());
+            }));
+        }
+        None
     }
 
     async fn close(&mut self) -> AppResult<()> {

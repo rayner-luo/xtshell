@@ -89,6 +89,8 @@ pub struct Session {
     pub state: SessionState,
     pub buffer: OutputBuffer,
     pub stream: Option<Arc<Mutex<Box<dyn TerminalStream>>>>,
+    /// 关闭时先调用它取消挂起 I/O，避免 close 永久等待 stream 锁。
+    cancel_io: Option<Arc<dyn Fn() + Send + Sync>>,
     pub log_file: Option<std::sync::Mutex<std::fs::File>>,
     pub log_path: Option<String>,
     /// 会话日志的行模型（把输出整理成终端所见的样子）
@@ -542,6 +544,7 @@ impl SessionManager {
             state: SessionState::Connecting,
             buffer: OutputBuffer::new(self.buf_cap),
             stream: None,
+            cancel_io: None,
             log_file: None,
             log_path: None,
             log_screen: LogScreen::new(),
@@ -551,8 +554,10 @@ impl SessionManager {
     }
 
     pub fn attach_stream(&mut self, id: &str, stream: Box<dyn TerminalStream>) -> AppResult<()> {
+        let cancel_io = stream.cancel_io();
         let s = self.get_mut(id)?;
         s.stream = Some(Arc::new(Mutex::new(stream)));
+        s.cancel_io = cancel_io;
         s.state = SessionState::Connected;
         Ok(())
     }
@@ -648,6 +653,9 @@ impl SessionManager {
             .sessions
             .remove(id)
             .ok_or_else(|| AppError::SessionNotFound(id.into()))?;
+        if let Some(cancel) = s.cancel_io.take() {
+            cancel();
+        }
         Ok(s.stream.take())
     }
 

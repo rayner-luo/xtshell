@@ -16,6 +16,10 @@ pub trait TerminalStream: Send {
     async fn write(&mut self, data: &[u8]) -> AppResult<()>;
     async fn resize(&mut self, _cols: u32, _rows: u32) -> AppResult<()> { Ok(()) }
     async fn close(&mut self) -> AppResult<()>;
+    /// 关闭前用于打断可能永久阻塞的底层 I/O（例如 Windows 串口写）。
+    fn cancel_io(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        None
+    }
 }
 
 pub mod local;
