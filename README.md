@@ -60,7 +60,8 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 | RHEL / Fedora x64 | `xtshell-<version>-1.x86_64.rpm` | glibc ≥ 2.35 |
 | RHEL / Fedora arm64 | `xtshell-<version>-1.aarch64.rpm` | glibc ≥ 2.35 |
 
-- Windows 便携版是单个 exe，不需要单独安装运行时。Windows 默认使用 DirectX 12 渲染；没有可用硬件适配器时会尝试 WARP 软件适配器，仍失败则回退到 OpenGL。也可在 cmd/PowerShell 中设置 `WGPU_BACKEND=gl` 强制使用 OpenGL。启动失败时会弹出错误提示，详细信息写入数据目录下的 `xtshell.log`。
+- Windows 便携版是单个 exe，不需要单独安装运行时。Windows 默认使用 DirectX 12 渲染，DX12 启动失败时会自动尝试 OpenGL 回退；也可在 cmd/PowerShell 中设置 `WGPU_BACKEND=gl` 强制使用 OpenGL。启动失败时会弹出错误提示，详细信息写入数据目录下的 `xtshell.log`。
+- Windows Server 2016 的 RDP 会话通常没有可用的图形适配器，不在 2.0 支持范围内；此类环境请继续使用 1.x 版本。
 - Linux 包要求 **glibc ≥ 2.35**（Ubuntu 22.04+、Debian 12+、Fedora 36+ 等）；运行环境需有可用的 X11 或 Wayland 桌面会话。
 - macOS 包仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键选择「打开」。
 - 每个 Release 附带 `SHA256SUMS.txt`，可用于核对下载文件的 SHA-256。

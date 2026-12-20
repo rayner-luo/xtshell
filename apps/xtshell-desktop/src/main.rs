@@ -41,11 +41,9 @@ fn startup_data_dir() -> PathBuf {
 /// lets wgpu pick an adapter. Some graphics drivers crash while initializing
 /// the Vulkan adapter (known Intel/AMD driver issue), before the app can even
 /// show a window. Restrict the default to DX12 — the backend Windows is
-/// designed around — and keep `WGPU_BACKEND` as an explicit escape hatch.
-fn make_options(
-    backends: Option<eframe::wgpu::Backends>,
-    renderer: eframe::Renderer,
-) -> eframe::NativeOptions {
+/// designed around — and keep `WGPU_BACKEND` as an explicit escape hatch
+/// (`WGPU_BACKEND=gl` can be used for diagnostics/fallback).
+fn make_options(backends: Option<eframe::wgpu::Backends>) -> eframe::NativeOptions {
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([1100.0, 720.0])
         .with_min_inner_size([680.0, 420.0]);
@@ -55,7 +53,6 @@ fn make_options(
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {
         viewport,
-        renderer,
         ..Default::default()
     };
     #[cfg(target_os = "windows")]
@@ -73,20 +70,6 @@ fn make_options(
     options
 }
 
-fn configure_software_gl() {
-    #[cfg(target_os = "windows")]
-    {
-        // When Mesa's opengl32.dll is shipped next to the exe, force its
-        // llvmpipe CPU driver so WGL works in RDP/GPU-less sessions.
-        if std::env::var_os("GALLIUM_DRIVER").is_none() {
-            std::env::set_var("GALLIUM_DRIVER", "llvmpipe");
-        }
-        if std::env::var_os("LIBGL_ALWAYS_SOFTWARE").is_none() {
-            std::env::set_var("LIBGL_ALWAYS_SOFTWARE", "1");
-        }
-    }
-}
-
 fn primary_backends() -> Option<eframe::wgpu::Backends> {
     #[cfg(target_os = "windows")]
     {
@@ -98,15 +81,12 @@ fn primary_backends() -> Option<eframe::wgpu::Backends> {
     }
 }
 
-fn run_native(
-    backends: Option<eframe::wgpu::Backends>,
-    renderer: eframe::Renderer,
-) -> Result<(), String> {
+fn run_native(backends: Option<eframe::wgpu::Backends>) -> Result<(), String> {
     let title = std::env::var("XTSHELL_TITLE").unwrap_or_else(|_| "xtshell 2.0".to_string());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         eframe::run_native(
             &title,
-            make_options(backends, renderer),
+            make_options(backends),
             Box::new(|cc| Ok(Box::new(app::XtShellApp::new(cc)))),
         )
     }));
@@ -128,79 +108,48 @@ fn show_startup_error(message: &str) {
         .show();
 }
 
-fn log_path_string() -> String {
-    xtshell_core::applog::path()
-        .map(|path| path.display().to_string())
-        .unwrap_or_default()
-}
-
 fn main() -> Result<(), String> {
     env_logger::init();
     let data_dir = startup_data_dir();
     let _ = std::fs::create_dir_all(&data_dir);
     xtshell_core::applog::init(&data_dir);
     xtshell_core::applog::info(&format!(
-        "启动 xtshell {} (WGPU_BACKEND={}, XTSHELL_RENDERER={})",
+        "启动 xtshell {} (WGPU_BACKEND={})",
         env!("CARGO_PKG_VERSION"),
-        std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "(default DX12)".into()),
-        std::env::var("XTSHELL_RENDERER").unwrap_or_else(|_| "(default wgpu)".into())
+        std::env::var("WGPU_BACKEND").unwrap_or_else(|_| "(default DX12)".into())
     ));
     std::panic::set_hook(Box::new(|info| {
         xtshell_core::applog::error(&format!("panic: {info}"));
         eprintln!("{info}");
     }));
 
-    if std::env::var("XTSHELL_RENDERER").ok().as_deref() == Some("glow") {
-        configure_software_gl();
-        xtshell_core::applog::info("按 XTSHELL_RENDERER 强制使用 Glow OpenGL 渲染器");
-        return match run_native(None, eframe::Renderer::Glow) {
-            Ok(()) => Ok(()),
-            Err(err) => {
-                xtshell_core::applog::error(&format!("Glow 渲染器启动失败: {err}"));
-                show_startup_error(&format!(
-                    "xtshell 启动失败。\n\nGlow OpenGL 渲染器: {err}\n\n详细信息已写入：\n{}",
-                    log_path_string()
-                ));
-                Err(err)
-            }
-        };
-    }
-
-    let first = run_native(primary_backends(), eframe::Renderer::Wgpu);
+    let first = run_native(primary_backends());
     match first {
         Ok(()) => Ok(()),
         Err(first_err) => {
             xtshell_core::applog::error(&format!("主渲染后端启动失败: {first_err}"));
             #[cfg(target_os = "windows")]
             if std::env::var_os("WGPU_BACKEND").is_none() {
-                configure_software_gl();
                 xtshell_core::applog::info("尝试回退到 OpenGL (wgpu GL backend)");
-                match run_native(Some(eframe::wgpu::Backends::GL), eframe::Renderer::Wgpu) {
+                match run_native(Some(eframe::wgpu::Backends::GL)) {
                     Ok(()) => return Ok(()),
                     Err(gl_err) => {
                         xtshell_core::applog::error(&format!("OpenGL 回退启动失败: {gl_err}"));
-                        xtshell_core::applog::info(
-                            "尝试回退到 Glow OpenGL 渲染器（可使用随程序提供的软件 OpenGL）",
-                        );
-                        match run_native(None, eframe::Renderer::Glow) {
-                            Ok(()) => return Ok(()),
-                            Err(glow_err) => {
-                                xtshell_core::applog::error(&format!(
-                                    "Glow 回退启动失败: {glow_err}"
-                                ));
-                                show_startup_error(&format!(
-                                    "xtshell 启动失败。\n\n主渲染后端（DirectX 12）: {first_err}\n回退后端（wgpu OpenGL）: {gl_err}\n回退后端（Glow OpenGL）: {glow_err}\n\n详细信息已写入：\n{}",
-                                    log_path_string()
-                                ));
-                                return Err(glow_err);
-                            }
-                        }
+                        let log_path = xtshell_core::applog::path()
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_default();
+                        show_startup_error(&format!(
+                            "xtshell 启动失败。\n\n主渲染后端（DirectX 12）: {first_err}\n回退后端（OpenGL）: {gl_err}\n\n详细信息已写入：\n{log_path}"
+                        ));
+                        return Err(gl_err);
                     }
                 }
             }
+            let log_path = xtshell_core::applog::path()
+                .map(|path| path.display().to_string())
+                .unwrap_or_default();
             show_startup_error(&format!(
-                "xtshell 启动失败。\n\n{first_err}\n\n详细信息已写入：\n{}",
-                log_path_string()
+                "xtshell 启动失败。\n\n{first_err}\n\n详细信息已写入：\n{log_path}"
             ));
             Err(first_err)
         }
