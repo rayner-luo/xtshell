@@ -8,11 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::path::PathBuf;
 
-use ironrdp::client::config::{ConfigBuilder, Destination};
+use ironrdp::client::config::{ClipboardType, ConfigBuilder, Destination};
 use ironrdp::client::output_channel::output_channel;
 use ironrdp::client::rdp::{RdpClient, RdpInputEvent, RdpInputSender, RdpOutputEvent};
 use ironrdp::input::{Database, MouseButton, MousePosition, Operation, Scancode, WheelRotations};
 use ironrdp::pdu::rdp::capability_sets::MajorPlatformType;
+use ironrdp_cliprdr::backend::{ClipboardMessage, ClipboardMessageProxy, CliprdrBackendFactory};
 use ironrdp_tls::{CertificateValidation, CertificateValidationCallback};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc as tokio_mpsc;
@@ -30,6 +31,9 @@ pub struct RdpConnectOptions {
     pub domain: Option<String>,
     pub width: u16,
     pub height: u16,
+    pub clipboard: bool,
+    pub drives: Vec<String>,
+    pub printers: bool,
 }
 
 impl Default for RdpConnectOptions {
@@ -42,6 +46,9 @@ impl Default for RdpConnectOptions {
             domain: None,
             width: 1280,
             height: 800,
+            clipboard: true,
+            drives: Vec::new(),
+            printers: false,
         }
     }
 }
@@ -125,6 +132,190 @@ fn split_domain(username: &str, domain: Option<String>) -> (String, Option<Strin
     (username.to_string(), None)
 }
 
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+#[derive(Clone, Debug)]
+struct ClientClipboardMessageProxy {
+    tx: RdpInputSender,
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+impl ClientClipboardMessageProxy {
+    fn new(tx: RdpInputSender) -> Self {
+        Self { tx }
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
+impl ClipboardMessageProxy for ClientClipboardMessageProxy {
+    fn send_clipboard_message(&self, message: ClipboardMessage) {
+        let _ = self.tx.send_clipboard(message);
+    }
+}
+
+#[cfg(windows)]
+type NativeClipboard = ironrdp_cliprdr_native::WinClipboard;
+#[cfg(target_os = "macos")]
+type NativeClipboard = ironrdp_cliprdr_native::MacClipboard;
+#[cfg(target_os = "linux")]
+type NativeClipboard = ironrdp_cliprdr_native::LinuxClipboard;
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+type NativeClipboard = ();
+
+#[cfg(windows)]
+fn ensure_ole_initialized() -> Result<(), String> {
+    #[link(name = "ole32")]
+    extern "system" {
+        fn OleInitialize(pv_reserved: *mut core::ffi::c_void) -> i32;
+    }
+    let hr = unsafe { OleInitialize(std::ptr::null_mut()) };
+    if hr >= 0 {
+        Ok(())
+    } else {
+        Err(format!("OleInitialize 失败: 0x{:08x}", hr as u32))
+    }
+}
+
+#[cfg(windows)]
+fn create_native_clipboard(
+    input_sender: RdpInputSender,
+) -> Result<(Box<dyn CliprdrBackendFactory + Send>, NativeClipboard), String> {
+    ensure_ole_initialized()?;
+    let clipboard = ironrdp_cliprdr_native::WinClipboard::with_file_transfer(
+        ClientClipboardMessageProxy::new(input_sender),
+        true,
+    )
+    .map_err(|err| format!("初始化 Windows 剪贴板失败: {err}"))?;
+    let factory = clipboard.backend_factory();
+    Ok((factory, clipboard))
+}
+
+#[cfg(target_os = "macos")]
+fn create_native_clipboard(
+    input_sender: RdpInputSender,
+) -> Result<(Box<dyn CliprdrBackendFactory + Send>, NativeClipboard), String> {
+    let clipboard = ironrdp_cliprdr_native::MacClipboard::new(
+        ClientClipboardMessageProxy::new(input_sender),
+    )
+    .map_err(|err| format!("初始化 macOS 剪贴板失败: {err}"))?;
+    let factory = clipboard.backend_factory();
+    Ok((factory, clipboard))
+}
+
+#[cfg(target_os = "linux")]
+fn create_native_clipboard(
+    input_sender: RdpInputSender,
+) -> Result<(Box<dyn CliprdrBackendFactory + Send>, NativeClipboard), String> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_none() {
+        return Err("没有可用的 X11/Wayland 图形会话".to_string());
+    }
+    let clipboard = ironrdp_cliprdr_native::LinuxClipboard::new(
+        ClientClipboardMessageProxy::new(input_sender),
+    )
+    .map_err(|err| format!("初始化 Linux 剪贴板失败: {err}"))?;
+    let factory = clipboard.backend_factory();
+    Ok((factory, clipboard))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn create_native_clipboard(
+    _input_sender: RdpInputSender,
+) -> Result<(Box<dyn CliprdrBackendFactory + Send>, NativeClipboard), String> {
+    Err("当前平台不支持原生剪贴板重定向".to_string())
+}
+
+#[cfg(windows)]
+fn attach_native_rdpdr(
+    client: RdpClient,
+    options: &RdpConnectOptions,
+) -> Result<RdpClient, String> {
+    use ironrdp_rdpdr_native::{
+        RedirectedDrive, WindowsPrinterRedirection, WindowsPrinterSelection,
+        WindowsRdpdrBackendFactory, FIRST_NAMED_DRIVE_DEVICE_ID,
+    };
+
+    let mut drives = Vec::new();
+    for (index, raw) in options.drives.iter().enumerate() {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        let path = PathBuf::from(raw);
+        let base = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("drive");
+        let safe_base: String = base
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+            .collect();
+        let display = format!(
+            "RDP-{}-{}",
+            if safe_base.is_empty() { "drive" } else { &safe_base },
+            index + 1
+        );
+        let device_id = FIRST_NAMED_DRIVE_DEVICE_ID
+            + u32::try_from(index).map_err(|_| "磁盘重定向目录过多".to_string())?;
+        let drive = RedirectedDrive::new(device_id, display, path, false)
+            .map_err(|err| format!("磁盘重定向配置无效（{raw}）: {err}"))?;
+        drives.push(drive);
+    }
+    let mut factory = WindowsRdpdrBackendFactory::from_drives(drives)
+        .map_err(|err| format!("磁盘重定向配置无效: {err}"))?;
+    if options.printers {
+        factory = factory.with_printer_redirection(WindowsPrinterRedirection::new(
+            WindowsPrinterSelection::Default,
+        ));
+    }
+    Ok(client.with_rdpdr_backend_factory(Box::new(factory)))
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn attach_native_rdpdr(
+    client: RdpClient,
+    options: &RdpConnectOptions,
+) -> Result<RdpClient, String> {
+    use ironrdp_rdpdr_native::backend::NixRdpdrBackendFactory;
+    use ironrdp_rdpdr_native::printer::PrintTarget;
+
+    let configured: Vec<&str> = options
+        .drives
+        .iter()
+        .map(|path| path.trim())
+        .filter(|path| !path.is_empty())
+        .collect();
+    if configured.len() > 1 {
+        log_error("当前平台仅支持重定向第一个共享目录，其余目录已忽略");
+    }
+    let first = configured.first().copied();
+    let base = if let Some(directory) = first {
+        let canonical = std::fs::canonicalize(directory)
+            .map_err(|err| format!("共享目录无效（{directory}）: {err}"))?;
+        if !canonical.is_dir() {
+            return Err(format!("共享目录不是文件夹: {directory}"));
+        }
+        canonical
+    } else {
+        std::env::temp_dir()
+    };
+    let mut factory = NixRdpdrBackendFactory::new(base.to_string_lossy().into_owned());
+    if first.is_some() {
+        factory = factory.with_drive(1, "xtshell".to_string());
+    }
+    if options.printers {
+        factory = factory.with_printer("xtshell".to_string(), PrintTarget::DefaultPrinter);
+    }
+    Ok(client.with_rdpdr_backend_factory(Box::new(factory)))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+fn attach_native_rdpdr(
+    _client: RdpClient,
+    _options: &RdpConnectOptions,
+) -> Result<RdpClient, String> {
+    Err("当前平台不支持 RDP 磁盘/打印机重定向".to_string())
+}
+
 fn build_config(
     options: &RdpConnectOptions,
     cert_policy: Option<RdpCertPolicy>,
@@ -153,6 +344,21 @@ fn build_config(
         // Legacy bitmap updates first: works on every platform and every RDP server
         // without requiring H.264/OpenH264 or a GPU EGFX path.
         .with_graphics_pipeline(false);
+    let rdpdr_enabled =
+        options.drives.iter().any(|path| !path.trim().is_empty()) || options.printers;
+    builder = builder
+        .with_clipboard(if options.clipboard {
+            ClipboardType::Enable
+        } else {
+            ClipboardType::Disable
+        })
+        .with_rdpdr(rdpdr_enabled)
+        .with_printers(options.printers)
+        .with_ports(false);
+    #[cfg(windows)]
+    if options.printers {
+        builder = builder.with_easy_print(true);
+    }
     if let Some(domain) = domain {
         builder = builder.with_domain(domain);
     }
@@ -210,6 +416,8 @@ pub struct RdpSession {
     latest_frame: Arc<Mutex<Option<RdpFrame>>>,
     input_tx: tokio_mpsc::UnboundedSender<InputCommand>,
     close_sender: RdpInputSender,
+    #[allow(dead_code)]
+    clipboard: Option<NativeClipboard>,
 }
 
 impl RdpSession {
@@ -221,8 +429,25 @@ impl RdpSession {
     ) -> Result<Self, String> {
         let config = build_config(&options, cert_policy)?;
         let (output_tx, mut output_rx) = output_channel(64);
-        let client = RdpClient::new(config, output_tx);
+        let mut client = RdpClient::new(config, output_tx);
         let input_sender = client.input_sender();
+        let native_clipboard = if options.clipboard {
+            match create_native_clipboard(input_sender.clone()) {
+                Ok((factory, clipboard)) => {
+                    client = client.with_cliprdr_backend_factory(factory);
+                    Some(clipboard)
+                }
+                Err(err) => {
+                    log_error(&format!("RDP 剪贴板重定向不可用: {err}"));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        if !options.drives.iter().all(|path| path.trim().is_empty()) || options.printers {
+            client = attach_native_rdpdr(client, &options)?;
+        }
         let close_sender = input_sender.clone();
         let (event_tx, event_rx) = mpsc::channel::<RdpEvent>();
         let (input_tx, mut input_rx) = tokio_mpsc::unbounded_channel::<InputCommand>();
@@ -369,7 +594,35 @@ impl RdpSession {
             latest_frame,
             input_tx,
             close_sender,
+            clipboard: native_clipboard,
         })
+    }
+
+    /// Poll main-thread clipboard work. Only macOS needs this; on other
+    /// platforms the native clipboard backend uses its own thread/window.
+    pub fn poll_native_clipboard(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(clipboard) = self.clipboard.as_mut() {
+            clipboard.poll();
+        }
+    }
+
+    /// How soon the host should call poll_native_clipboard again, if needed.
+    pub fn native_clipboard_poll_interval(&self) -> Option<Duration> {
+        #[cfg(target_os = "macos")]
+        {
+            return self.clipboard.as_ref().map(|clipboard| {
+                if clipboard.needs_poll() {
+                    Duration::from_millis(10)
+                } else {
+                    Duration::from_millis(250)
+                }
+            });
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            None
+        }
     }
 
     pub fn try_recv_event(&self) -> Option<RdpEvent> {
@@ -477,6 +730,7 @@ mod tests {
             port: 1,
             username: "user".to_string(),
             password: "pass".to_string(),
+            clipboard: false,
             ..Default::default()
         };
         let session = RdpSession::connect(runtime.handle(), options, || {}, None).unwrap();

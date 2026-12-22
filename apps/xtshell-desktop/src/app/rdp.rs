@@ -65,6 +65,10 @@ impl RdpTab {
         self.closed
     }
 
+    pub(super) fn is_focused(&self) -> bool {
+        self.focused
+    }
+
     pub(super) fn status(&self) -> Option<String> {
         self.status.clone()
     }
@@ -79,6 +83,14 @@ impl RdpTab {
             self.focused = false;
             self.pressed_buttons = [false; 3];
         }
+    }
+
+    pub(super) fn poll_native_clipboard(&mut self) {
+        self.session.poll_native_clipboard();
+    }
+
+    pub(super) fn clipboard_poll_interval(&self) -> Option<std::time::Duration> {
+        self.session.native_clipboard_poll_interval()
     }
 
     pub(super) fn poll(&mut self) {
@@ -454,8 +466,21 @@ fn key_to_scancode(key: egui::Key) -> Option<(u8, bool)> {
         F22 => (0x6D, false),
         F23 => (0x6E, false),
         F24 => (0x76, false),
-        SuperLeft => (0x5B, true),
-        SuperRight => (0x5C, true),
+        SuperLeft => {
+            if cfg!(target_os = "macos") {
+                // macOS Command maps to remote Ctrl, matching mainstream RDP clients.
+                (0x1D, false)
+            } else {
+                (0x5B, true)
+            }
+        }
+        SuperRight => {
+            if cfg!(target_os = "macos") {
+                (0x1D, true)
+            } else {
+                (0x5C, true)
+            }
+        }
         IntlBackslash => (0x56, false),
         PrintScreen => (0x37, true),
         Menu => (0x5D, true),
@@ -494,6 +519,7 @@ fn key_to_scancode(key: egui::Key) -> Option<(u8, bool)> {
 impl XtShellApp {
     pub(super) fn poll_rdp_tabs(&mut self) {
         let mut new_status = None;
+        let mut clipboard_poll_ms: Option<u64> = None;
         let active = self.active.min(self.tabs.len().saturating_sub(1));
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let Some(rdp) = tab.rdp.as_mut() else {
@@ -501,6 +527,11 @@ impl XtShellApp {
             };
             let was_closed = rdp.is_closed();
             rdp.poll();
+            rdp.poll_native_clipboard();
+            if let Some(interval) = rdp.clipboard_poll_interval() {
+                let millis = u64::try_from(interval.as_millis()).unwrap_or(u64::MAX);
+                clipboard_poll_ms = Some(clipboard_poll_ms.map_or(millis, |current| current.min(millis)));
+            }
             tab.connected = rdp.is_connected();
             tab.closed = rdp.is_closed();
             tab.status = rdp.status();
@@ -516,6 +547,10 @@ impl XtShellApp {
                 self.status = status;
             }
         }
+        if let Some(millis) = clipboard_poll_ms {
+            self.ctx
+                .request_repaint_after(std::time::Duration::from_millis(millis.max(1)));
+        }
     }
 
     pub(super) fn rdp_options_from_config(config: &SessionConfig) -> RdpConnectOptions {
@@ -525,8 +560,11 @@ impl XtShellApp {
             username: config.username.clone().unwrap_or_default(),
             password: config.password.clone().unwrap_or_default(),
             domain: None,
-            width: 1280,
-            height: 800,
+            width: config.rdp_width.unwrap_or(1280),
+            height: config.rdp_height.unwrap_or(800),
+            clipboard: config.rdp_clipboard,
+            drives: config.rdp_drives.clone(),
+            printers: config.rdp_printers,
         }
     }
 

@@ -263,6 +263,98 @@ impl XtShellApp {
                                                     .password(true),
                                                 );
                                                 ui.end_row();
+                                                if form.protocol == "rdp" {
+                                                    ui.label(tr("分辨率"));
+                                                    egui::ComboBox::from_id_salt("profile-rdp-resolution")
+                                                        .selected_text(form.rdp_resolution.as_str())
+                                                        .width(140.0)
+                                                        .show_ui(ui, |ui| {
+                                                            let current = form.rdp_resolution.clone();
+                                                            for option in RDP_RESOLUTIONS {
+                                                                ui.selectable_value(
+                                                                    &mut form.rdp_resolution,
+                                                                    (*option).to_string(),
+                                                                    *option,
+                                                                );
+                                                            }
+                                                            if !RDP_RESOLUTIONS.contains(&current.as_str()) {
+                                                                ui.selectable_value(
+                                                                    &mut form.rdp_resolution,
+                                                                    current.clone(),
+                                                                    &current,
+                                                                );
+                                                            }
+                                                        });
+                                                    ui.end_row();
+                                                    ui.label(tr("剪贴板"));
+                                                    ui.horizontal(|ui| {
+                                                        ui.checkbox(
+                                                            &mut form.rdp_clipboard,
+                                                            tr("启用剪贴板重定向（含文件传输）"),
+                                                        );
+                                                        if cfg!(target_os = "linux") {
+                                                            ui.weak(tr("Linux 暂不支持文件传输"));
+                                                        }
+                                                    });
+                                                    ui.end_row();
+                                                    ui.label(tr("打印机"));
+                                                    ui.checkbox(
+                                                        &mut form.rdp_printers,
+                                                        tr("重定向默认打印机"),
+                                                    );
+                                                    ui.end_row();
+                                                    ui.label(tr("磁盘"));
+                                                    ui.vertical(|ui| {
+                                                        ui.checkbox(
+                                                            &mut form.rdp_drives_enabled,
+                                                            tr("重定向本机目录"),
+                                                        );
+                                                        if form.rdp_drives_enabled {
+                                                            let mut remove = None;
+                                                            for (index, path) in
+                                                                form.rdp_drives.iter().enumerate()
+                                                            {
+                                                                ui.horizontal(|ui| {
+                                                                    ui.label(path.as_str());
+                                                                    if dialog_square_button(ui, "✕")
+                                                                        .on_hover_text(tr("移除"))
+                                                                        .clicked()
+                                                                    {
+                                                                        remove = Some(index);
+                                                                    }
+                                                                });
+                                                            }
+                                                            if let Some(index) = remove {
+                                                                form.rdp_drives.remove(index);
+                                                            }
+                                                            if dialog_compact_button(
+                                                                ui,
+                                                                tr("添加目录…"),
+                                                                true,
+                                                            )
+                                                            .clicked()
+                                                            {
+                                                                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                                                                    let value =
+                                                                        path.to_string_lossy().into_owned();
+                                                                    if !form
+                                                                        .rdp_drives
+                                                                        .iter()
+                                                                        .any(|existing| existing == &value)
+                                                                    {
+                                                                        form.rdp_drives.push(value);
+                                                                    }
+                                                                }
+                                                            }
+                                                            if !cfg!(windows) {
+                                                                ui.weak(tr(
+                                                                    "非 Windows 平台当前仅使用第一个目录作为共享目录",
+                                                                ));
+                                                            }
+                                                        }
+                                                    });
+                                                    ui.end_row();
+                                                }
                                             } else {
                                                 ui.label(tr("用户名"));
                                                 ui.add(

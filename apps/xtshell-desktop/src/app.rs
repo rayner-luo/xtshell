@@ -382,6 +382,11 @@ struct ProfileForm {
     forwards: Vec<ForwardForm>,
     socks5_enabled: bool,
     socks5_port: String,
+    rdp_resolution: String,
+    rdp_clipboard: bool,
+    rdp_printers: bool,
+    rdp_drives_enabled: bool,
+    rdp_drives: Vec<String>,
     has_stored_password: bool,
     error: String,
 }
@@ -421,6 +426,20 @@ const FONT_OPTIONS: [(&str, &str); 6] = [
     ("\"Fira Code\", Consolas, monospace", "Fira Code"),
     ("\"DejaVu Sans Mono\", monospace", "DejaVu Sans Mono"),
 ];
+const RDP_RESOLUTIONS: &[&str] = &[
+    "800x600",
+    "1024x768",
+    "1280x720",
+    "1280x800",
+    "1366x768",
+    "1440x900",
+    "1600x900",
+    "1600x1200",
+    "1920x1080",
+    "1920x1200",
+    "2560x1440",
+    "3840x2160",
+];
 const ENCODING_OPTIONS: [(&str, &str); 5] = [
     ("utf-8", "UTF-8"),
     ("gbk", "GBK"),
@@ -451,6 +470,19 @@ fn option_label(options: &[(&str, &'static str)], value: &str) -> String {
         .find(|(key, _)| *key == value)
         .map(|(_, label)| tr(label).to_string())
         .unwrap_or_else(|| value.to_string())
+}
+
+fn parse_rdp_resolution(value: &str) -> Option<(u16, u16)> {
+    let (width, height) = value
+        .split_once('x')
+        .or_else(|| value.split_once('X'))?;
+    let width: u16 = width.trim().parse().ok()?;
+    let height: u16 = height.trim().parse().ok()?;
+    if (640..=3840).contains(&width) && (480..=2160).contains(&height) {
+        Some((width, height))
+    } else {
+        None
+    }
 }
 
 impl ProfileForm {
@@ -486,6 +518,11 @@ impl ProfileForm {
             forwards: Vec::new(),
             socks5_enabled: false,
             socks5_port: "1080".to_string(),
+            rdp_resolution: "1280x800".to_string(),
+            rdp_clipboard: true,
+            rdp_printers: false,
+            rdp_drives_enabled: false,
+            rdp_drives: Vec::new(),
             has_stored_password: false,
             error: String::new(),
         }
@@ -576,6 +613,15 @@ impl ProfileForm {
                 .as_ref()
                 .map(|socks5| socks5.local_port.max(1).to_string())
                 .unwrap_or_else(|| "1080".to_string()),
+            rdp_resolution: format!(
+                "{}x{}",
+                profile.rdp_width.unwrap_or(1280),
+                profile.rdp_height.unwrap_or(800)
+            ),
+            rdp_clipboard: profile.rdp_clipboard,
+            rdp_printers: profile.rdp_printers,
+            rdp_drives_enabled: !profile.rdp_drives.is_empty(),
+            rdp_drives: profile.rdp_drives.clone(),
             has_stored_password: profile.has_password,
             error: String::new(),
         }
@@ -784,6 +830,23 @@ impl ProfileForm {
                 })
             } else {
                 None
+            };
+        }
+        if protocol == "rdp" {
+            let (width, height) = parse_rdp_resolution(&self.rdp_resolution)
+                .ok_or_else(|| tr("分辨率无效").to_string())?;
+            req.rdp_width = Some(width);
+            req.rdp_height = Some(height);
+            req.rdp_clipboard = self.rdp_clipboard;
+            req.rdp_printers = self.rdp_printers;
+            req.rdp_drives = if self.rdp_drives_enabled {
+                self.rdp_drives
+                    .iter()
+                    .map(|path| path.trim().to_string())
+                    .filter(|path| !path.is_empty())
+                    .collect()
+            } else {
+                Vec::new()
             };
         }
         Ok(req)
@@ -1269,6 +1332,7 @@ impl XtShellApp {
 impl eframe::App for XtShellApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.bridge_clipboard_shortcuts(&ctx);
         self.drain_events();
 
         let req_tx = self.req_tx.clone();
@@ -1291,5 +1355,103 @@ impl eframe::App for XtShellApp {
         self.show_auth_retry(&ctx);
         self.show_zmodem_prompts(&ctx);
         self.show_rdp_cert_prompt(&ctx);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipboardShortcut {
+    Copy,
+    Cut,
+    Paste,
+}
+
+fn clipboard_shortcut(key: egui::Key, modifiers: egui::Modifiers) -> Option<ClipboardShortcut> {
+    if key == egui::Key::Cut
+        || (modifiers.command_only() && key == egui::Key::X)
+        || (cfg!(target_os = "windows") && modifiers.shift && key == egui::Key::Delete)
+    {
+        Some(ClipboardShortcut::Cut)
+    } else if key == egui::Key::Copy
+        || (modifiers.command_only() && key == egui::Key::C)
+        || (cfg!(target_os = "windows") && modifiers.ctrl && key == egui::Key::Insert)
+    {
+        Some(ClipboardShortcut::Copy)
+    } else if key == egui::Key::Paste
+        || (modifiers.command_only() && key == egui::Key::V)
+        || (cfg!(target_os = "windows") && modifiers.shift && key == egui::Key::Insert)
+    {
+        Some(ClipboardShortcut::Paste)
+    } else {
+        None
+    }
+}
+
+impl XtShellApp {
+    /// eframe clipboard shortcuts are disabled so an RDP surface can receive
+    /// raw Ctrl+C/X/V (required for clipboard file paste). Re-create the normal
+    /// egui Copy/Cut/Paste events for every other focused widget.
+    fn bridge_clipboard_shortcuts(&self, ctx: &egui::Context) {
+        let rdp_focused = self
+            .tabs
+            .get(self.active)
+            .and_then(|tab| tab.rdp.as_ref())
+            .is_some_and(|rdp| rdp.is_focused());
+        if rdp_focused {
+            return;
+        }
+        let events = ctx.input(|input| input.events.clone());
+        let mut actions = Vec::new();
+        for event in &events {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } = event
+            {
+                if let Some(action) = clipboard_shortcut(*key, *modifiers) {
+                    actions.push(action);
+                }
+            }
+        }
+        if actions.is_empty()
+            && !events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key { key, modifiers, .. }
+                        if clipboard_shortcut(*key, *modifiers).is_some()
+                )
+            })
+        {
+            return;
+        }
+        let paste_text = if actions.contains(&ClipboardShortcut::Paste) {
+            arboard::Clipboard::new()
+                .ok()
+                .and_then(|mut clipboard| clipboard.get_text().ok())
+        } else {
+            None
+        };
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                if let egui::Event::Key { key, modifiers, .. } = event {
+                    if clipboard_shortcut(*key, *modifiers).is_some() {
+                        return false;
+                    }
+                }
+                true
+            });
+            for action in actions {
+                match action {
+                    ClipboardShortcut::Copy => input.events.push(egui::Event::Copy),
+                    ClipboardShortcut::Cut => input.events.push(egui::Event::Cut),
+                    ClipboardShortcut::Paste => {
+                        if let Some(text) = paste_text.clone() {
+                            input.events.push(egui::Event::Paste(text));
+                        }
+                    }
+                }
+            }
+        });
     }
 }

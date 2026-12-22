@@ -188,8 +188,11 @@ impl XtShellApp {
                 username: req.username.clone().unwrap_or_default(),
                 password: req.password.clone().unwrap_or_default(),
                 domain: None,
-                width: 1280,
-                height: 800,
+                width: req.rdp_width.unwrap_or(1280),
+                height: req.rdp_height.unwrap_or(800),
+                clipboard: req.rdp_clipboard,
+                drives: req.rdp_drives.clone(),
+                printers: req.rdp_printers,
             };
             self.open_rdp_tab(ctx, options, title, Some(saved_id));
             return;

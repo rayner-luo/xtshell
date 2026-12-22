@@ -44,6 +44,20 @@ pub struct SessionConfig {
     /// SSH 动态代理（SOCKS5，连接成功后启动监听）
     #[serde(default)]
     pub socks5: Option<crate::profile::Socks5Config>,
+    /// RDP：重定向剪贴板（文本/图片；Windows/macOS 同时支持文件传输）
+    #[serde(default)]
+    pub rdp_clipboard: bool,
+    /// RDP：重定向的本地目录列表
+    #[serde(default)]
+    pub rdp_drives: Vec<String>,
+    /// RDP：重定向默认打印机
+    #[serde(default)]
+    pub rdp_printers: bool,
+    /// RDP 桌面宽高
+    #[serde(default)]
+    pub rdp_width: Option<u16>,
+    #[serde(default)]
+    pub rdp_height: Option<u16>,
 }
 
 impl SessionConfig {

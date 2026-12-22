@@ -6,7 +6,11 @@ description = "Embedded RDP client backend for xtshell"
 publish = false
 
 [dependencies]
-ironrdp = { version = "0.19", features = ["client", "input", "rustls"] }
+ironrdp = { version = "0.19", features = ["client", "client-clipboard", "client-rdpdr", "input", "rustls"] }
+ironrdp-cliprdr = "0.10.0"
+ironrdp-cliprdr-native = "0.10.0"
+ironrdp-client = { version = "0.3.0", features = ["easy-print"] }
+ironrdp-rdpdr-native = "0.10.0"
 ironrdp-tls = { version = "0.3.2", features = ["rustls"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time"] }

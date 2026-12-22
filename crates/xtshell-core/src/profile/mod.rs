@@ -137,7 +137,25 @@ pub struct ProfileSession {
     /// SSH 动态代理（SOCKS5）
     #[serde(default)]
     pub socks5: Option<Socks5Config>,
+    /// RDP：重定向剪贴板（文本、图片；Windows/macOS 同时开启文件传输）
+    #[serde(default = "default_true")]
+    pub rdp_clipboard: bool,
+    /// RDP：重定向的本地目录列表（Windows 可多个，POSIX 平台使用第一个共享目录）
+    #[serde(default)]
+    pub rdp_drives: Vec<String>,
+    /// RDP：重定向默认打印机
+    #[serde(default)]
+    pub rdp_printers: bool,
+    /// RDP：桌面分辨率；旧档案为空时按 1280x800 处理
+    #[serde(default)]
+    pub rdp_width: Option<u16>,
+    #[serde(default)]
+    pub rdp_height: Option<u16>,
     pub created_at: String,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Serialize, Deserialize, Default)]
@@ -174,6 +192,11 @@ pub struct ProfileSessionView {
     pub forwards: Vec<PortForward>,
     #[serde(default)]
     pub socks5: Option<Socks5Config>,
+    pub rdp_clipboard: bool,
+    pub rdp_drives: Vec<String>,
+    pub rdp_printers: bool,
+    pub rdp_width: Option<u16>,
+    pub rdp_height: Option<u16>,
     pub created_at: String,
     pub has_password: bool,
     pub has_passphrase: bool,
@@ -232,6 +255,16 @@ pub struct SaveProfileRequest {
     pub forwards: Vec<PortForward>,
     #[serde(default)]
     pub socks5: Option<Socks5Config>,
+    #[serde(default = "default_true")]
+    pub rdp_clipboard: bool,
+    #[serde(default)]
+    pub rdp_drives: Vec<String>,
+    #[serde(default)]
+    pub rdp_printers: bool,
+    #[serde(default)]
+    pub rdp_width: Option<u16>,
+    #[serde(default)]
+    pub rdp_height: Option<u16>,
 }
 
 pub struct ProfileStore {
@@ -306,6 +339,11 @@ impl ProfileStore {
             terminal_appearance: s.terminal_appearance.clone(),
             forwards: s.forwards.clone(),
             socks5: s.socks5.clone(),
+            rdp_clipboard: s.rdp_clipboard,
+            rdp_drives: s.rdp_drives.clone(),
+            rdp_printers: s.rdp_printers,
+            rdp_width: s.rdp_width,
+            rdp_height: s.rdp_height,
             created_at: s.created_at.clone(),
                     has_password: s.password_enc.is_some(),
                     has_passphrase: s.private_key_passphrase_enc.is_some(),
@@ -494,6 +532,19 @@ impl ProfileStore {
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
         });
+        let rdp_drives: Vec<String> = if req.protocol == "rdp" {
+            req.rdp_drives
+                .into_iter()
+                .map(|path| path.trim().to_string())
+                .filter(|path| !path.is_empty())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let rdp_clipboard = req.protocol == "rdp" && req.rdp_clipboard;
+        let rdp_printers = req.protocol == "rdp" && req.rdp_printers;
+        let rdp_width = if req.protocol == "rdp" { req.rdp_width } else { None };
+        let rdp_height = if req.protocol == "rdp" { req.rdp_height } else { None };
 
         let new_entry = ProfileSession {
             id: id.clone(),
@@ -519,6 +570,11 @@ impl ProfileStore {
             terminal_appearance: req.terminal_appearance,
             forwards,
             socks5,
+            rdp_clipboard,
+            rdp_drives,
+            rdp_printers,
+            rdp_width,
+            rdp_height,
             created_at,
         };
 
@@ -603,6 +659,11 @@ impl ProfileStore {
             profile_id: Some(p.id.clone()),
             forwards: p.forwards.clone(),
             socks5: p.socks5.clone(),
+            rdp_clipboard: p.rdp_clipboard,
+            rdp_drives: p.rdp_drives.clone(),
+            rdp_printers: p.rdp_printers,
+            rdp_width: p.rdp_width,
+            rdp_height: p.rdp_height,
         })
     }
 

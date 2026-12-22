@@ -100,6 +100,7 @@ impl McpServer {
             profile_id: None,
             forwards: Vec::new(),
             socks5: None,
+            ..Default::default()
         };
         let id = xtshell_core::connector::create_session(
             self.runtime.clone(),

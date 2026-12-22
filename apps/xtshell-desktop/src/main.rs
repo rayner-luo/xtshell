@@ -53,6 +53,10 @@ fn make_options(backends: Option<eframe::wgpu::Backends>) -> eframe::NativeOptio
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {
         viewport,
+        // RDP needs raw Ctrl+C/X/V events so the remote session receives them
+        // (including file clipboard paste). The app re-synthesizes the usual
+        // egui clipbd events for local widgets in XtShellApp::ui.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
     #[cfg(target_os = "windows")]
