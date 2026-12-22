@@ -5,7 +5,7 @@
 xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或 Electron；终端控件基于 `alacritty_terminal`（Rust 版）。
 连接协议、会话、档案、SFTP、ZMODEM 等能力集中在无 UI 依赖的 `xtshell-core` 中，由原生应用、终端控件和核心库分层实现。
 
-当前版本：**2.0.2** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
+当前版本：**2.0.3** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
 
 > **版本选择**：Windows Server 2016 / 无可用图形适配器的 RDP 环境请使用 1.x 版本（Tauri + WebView2），最新版 [v1.3.3](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3)。2.0 使用 wgpu，需要可用的图形适配器。
 
@@ -13,7 +13,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 ![xtshell 1.3.2 主界面](docs/screenshots/main.png)
 
-*左侧目录树与 2.0.2 一致，会话、SFTP 和收起按钮集中在左侧竖栏。*
+*左侧目录树与 2.0.3 一致，会话、SFTP 和收起按钮集中在左侧竖栏。*
 
 ## 功能
 
@@ -61,7 +61,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 ## 下载与安装
 
-最新版本：**2.0.2**。文件可从 [Releases 页面](https://github.com/rayner-luo/xtshell/releases/latest) 下载，各文件命名如下（`<version>` 为版本号）：
+最新版本：**2.0.3**。文件可从 [Releases 页面](https://github.com/rayner-luo/xtshell/releases/latest) 下载，各文件命名如下（`<version>` 为版本号）：
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
@@ -131,8 +131,8 @@ cargo test
 推送 `v2.*` 格式的标签会触发 [Release](.github/workflows/release.yml) 工作流：依次构建 Windows x64、Linux x64/arm64、macOS x64/arm64 的产物，所有构建任务完成后自动创建或更新 GitHub Release，并生成 `SHA256SUMS.txt`。标签版本必须与 `apps/xtshell-desktop/Cargo.toml` 中的 `version` 一致。
 
 ```bash
-git tag -a v2.0.2 -m 'Release v2.0.2'
-git push origin v2.0.2
+git tag -a v2.0.3 -m 'Release v2.0.3'
+git push origin v2.0.3
 ```
 
 Windows 交叉构建、脚本打包和发布产物命名的细节见 [2.0 应用开发文档](apps/xtshell-desktop/README.md)。
@@ -151,14 +151,14 @@ docs/                     设计文档与截图
 
 2.0 应用源码位于 `apps/xtshell-desktop/src/app/`，按功能拆分为菜单、侧栏、终端、对话框、SFTP、设置、主题等模块；详细架构与已实现功能清单见 [应用开发文档](apps/xtshell-desktop/README.md)。
 
-## 最近更新（2.0.2）
+## 最近更新（2.0.3）
 
-- 修复 SSH 主机密钥确认后键盘焦点未回到终端的问题。
-- 主机密钥变更时不再要求手动删除 known_hosts：显示旧/新密钥指纹并允许确认覆盖后继续连接。
-- 修复终端 Tab 补全后最后一个字符被光标遮挡的问题；终端光标改为闪烁显示。
-- 修复 SSH 认证失败后重新输入密码会新开标签的问题，现在复用当前标签。
-- 认证失败弹窗新增“记住密码”选项；认证成功后用新密码替换档案中保存的旧密码。
-- Windows 默认使用 DirectX 12 渲染，避免部分 Vulkan 驱动导致启动崩溃。
+- 新增内嵌 RDP 远程桌面会话：IronRDP 图形渲染、NLA/密码认证、首次证书指纹确认、键盘/鼠标/滚轮输入。
+- RDP 支持剪贴板重定向（Windows/macOS 支持文件传输，Linux 支持文本/图片）、磁盘目录重定向和默认打印机重定向。
+- RDP 档案和连接表单新增分辨率下拉选择，默认 1280x800。
+- 新增端口诊断功能，可从「工具 → 诊断」或工具栏进入，支持单端口、多端口（逗号分隔）和端口范围（连字符）。
+- 修复串口会话输入/关闭后偶发卡死以及关闭后 COM 句柄未及时释放的问题。
+- 档案保存提示改为“配置文件已保存”，不再显示档案 UUID。
 
 更多变更与历史版本见 [Releases](https://github.com/rayner-luo/xtshell/releases)。
 
