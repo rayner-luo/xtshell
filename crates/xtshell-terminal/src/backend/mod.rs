@@ -232,16 +232,12 @@ impl TerminalBackend {
     }
 
     pub fn selectable_content(&self) -> String {
-        let content = self.last_content();
-        let mut result = String::new();
-        if let Some(range) = content.selectable_range {
-            for indexed in content.grid.display_iter() {
-                if range.contains(indexed.point) {
-                    result.push(indexed.c);
-                }
-            }
-        }
-        result
+        // Use alacritty's selection formatter instead of walking display cells:
+        // it terminates real lines with newlines, joins soft-wrapped rows without
+        // inserting line breaks or padded spaces, and skips wide-char placeholders.
+        let term = self.term.clone();
+        let terminal = term.lock();
+        terminal.selection_to_string().unwrap_or_default()
     }
 
     pub fn sync(&mut self) -> &RenderableContent {
@@ -543,5 +539,38 @@ impl EventListener for EventProxy {
             }
         }
         self.ctx.request_repaint();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    fn backend_with_selection(text: &str, end_x: f32, end_y: f32) -> TerminalBackend {
+        let (input_tx, _input_rx) = mpsc::channel();
+        let (event_tx, _event_rx) = mpsc::channel();
+        let mut backend = TerminalBackend::new(1, egui::Context::default(), input_tx, event_tx);
+        backend.feed(text.as_bytes());
+        backend.process_command(BackendCommand::SelectStart(
+            SelectionType::Simple,
+            0.0,
+            0.0,
+        ));
+        backend.process_command(BackendCommand::SelectUpdate(end_x, end_y));
+        backend
+    }
+
+    #[test]
+    fn copy_preserves_newlines_without_row_padding() {
+        let backend = backend_with_selection("alpha\r\nbeta\r\n", 5.0, 1.0);
+        assert_eq!(backend.selectable_content(), "alpha\nbeta");
+    }
+
+    #[test]
+    fn copy_joins_soft_wrapped_rows_without_newline() {
+        let text = "a".repeat(85);
+        let backend = backend_with_selection(&text, 6.0, 1.0);
+        assert_eq!(backend.selectable_content(), text);
     }
 }
