@@ -1,0 +1,12 @@
+[package]
+name = "xtshell-rdp"
+version = "0.1.0"
+edition = "2021"
+description = "Embedded RDP client backend for xtshell"
+publish = false
+
+[dependencies]
+ironrdp = { version = "0.19", features = ["client", "input", "rustls"] }
+ironrdp-tls = { version = "0.3.2", features = ["rustls"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt", "rt-multi-thread", "sync", "time"] }

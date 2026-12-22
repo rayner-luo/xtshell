@@ -272,6 +272,13 @@ impl XtShellApp {
             ui.add_space(2.0);
             let active = self.active.min(self.tabs.len() - 1);
             if let Some(tab) = self.tabs.get_mut(active) {
+                if let Some(rdp) = tab.rdp.as_mut() {
+                    let request_focus = focus_terminal;
+                    rdp.show(ui, request_focus);
+                    if request_focus {
+                        focus_terminal = false;
+                    }
+                } else {
                 let family_value = tab.font_family.as_deref().unwrap_or(&defaults_font);
                 let family = terminal_font_family(family_value, &loaded_terminal_fonts);
                 let font_size = tab.font_size.unwrap_or(defaults_font_size);
@@ -308,6 +315,7 @@ impl XtShellApp {
                     }
                 }
                 tab.resize_if_needed(req_tx);
+                }
             }
         });
         self.tab_scroll_x = tab_scroll_x;
@@ -336,8 +344,20 @@ impl XtShellApp {
         egui::Panel::bottom("poc-status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if let Some(tab) = self.tabs.get(self.active) {
-                    let (cols, rows) = tab.backend.size();
-                    ui.label(tf("{}x{} | {} 个标签", &[("", (cols).to_string()), ("", (rows).to_string()), ("", (self.tabs.len()).to_string())]));
+                    if let Some(rdp) = tab.rdp.as_ref() {
+                        let (width, height) = rdp.desktop_size();
+                        ui.label(tf(
+                            "RDP {}x{} | {} 个标签",
+                            &[
+                                ("", width.to_string()),
+                                ("", height.to_string()),
+                                ("", self.tabs.len().to_string()),
+                            ],
+                        ));
+                    } else {
+                        let (cols, rows) = tab.backend.size();
+                        ui.label(tf("{}x{} | {} 个标签", &[("", (cols).to_string()), ("", (rows).to_string()), ("", (self.tabs.len()).to_string())]));
+                    }
                     if let Some(network) = &tab.network_status {
                         if !network.forwards.is_empty() {
                             let listening = network

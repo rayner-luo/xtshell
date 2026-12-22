@@ -728,6 +728,7 @@ fn show_profile_tree_ui(
             "telnet" => "TEL",
             "serial" => "SER",
             "local" => "LOC",
+            "rdp" => "RDP",
             _ => "?",
         };
         row_ui.add(egui::Label::new(

@@ -20,6 +20,7 @@ use xtshell_terminal::{
     ColorPalette, FontSettings, PtyEvent, TerminalBackend, TerminalFont, TerminalTheme,
     TerminalView,
 };
+use xtshell_rdp::RdpCertPrompt;
 
 
 mod dialogs;
@@ -27,6 +28,7 @@ mod i18n;
 mod events;
 mod menu;
 mod profile_form;
+mod rdp;
 mod session;
 mod settings;
 mod sftp;
@@ -35,6 +37,7 @@ mod terminal;
 mod theme;
 mod zmodem;
 
+use rdp::RdpTab;
 use theme::{app_data_dir, configure_style, decoder_for_encoding, install_fonts, ToolbarIcons};
 use i18n::{set_language, tf, tr, Language};
 
@@ -230,6 +233,10 @@ pub struct XtShellApp {
     sftp: Option<SftpPanel>,
     zmodem_prompts: Vec<ZmodemPrompt>,
     zmodem_status: String,
+    rdp_cert_tx: mpsc::Sender<RdpCertPrompt>,
+    rdp_cert_rx: Receiver<RdpCertPrompt>,
+    rdp_cert_prompts: Vec<RdpCertPrompt>,
+    rdp_cert_active: Option<RdpCertPrompt>,
 }
 
 enum UiRequest {
@@ -494,6 +501,7 @@ impl ProfileForm {
         let default_port = match profile.protocol.as_str() {
             "ssh" => "22",
             "telnet" => "23",
+            "rdp" => "3389",
             _ => "",
         };
         let appearance = profile.terminal_appearance.as_ref();
@@ -608,7 +616,7 @@ impl ProfileForm {
         };
         let name = if self.name.trim().is_empty() {
             match protocol.as_str() {
-                "ssh" | "telnet" => non_empty(&self.host)
+                "ssh" | "telnet" | "rdp" => non_empty(&self.host)
                     .ok_or_else(|| tr("会话名称或主机不能为空").to_string())?,
                 "serial" => non_empty(&self.serial_port)
                     .ok_or_else(|| tr("会话名称或串口不能为空").to_string())?,
@@ -633,10 +641,16 @@ impl ProfileForm {
             ..Default::default()
         };
         match protocol.as_str() {
-            "ssh" | "telnet" => {
+            "ssh" | "telnet" | "rdp" => {
                 let host =
                     non_empty(&self.host).ok_or_else(|| tr("主机不能为空").to_string())?;
-                let default_port = if protocol == "ssh" { 22 } else { 23 };
+                let default_port = if protocol == "ssh" {
+                    22
+                } else if protocol == "telnet" {
+                    23
+                } else {
+                    3389
+                };
                 let port: u16 = if self.port.trim().is_empty() {
                     default_port
                 } else {
@@ -650,8 +664,8 @@ impl ProfileForm {
                 }
                 req.host = Some(host);
                 req.port = Some(port);
-                req.username = non_empty(&self.username);
                 if protocol == "ssh" {
+                    req.username = non_empty(&self.username);
                     let auth_mode = if self.auth_mode == "key" {
                         "key"
                     } else {
@@ -673,6 +687,14 @@ impl ProfileForm {
                     req.auth_mode = Some(auth_mode);
                 } else {
                     req.auth_mode = Some("password".to_string());
+                    req.username = if protocol == "rdp" {
+                        Some(
+                            non_empty(&self.username)
+                                .ok_or_else(|| tr("用户名不能为空").to_string())?,
+                        )
+                    } else {
+                        non_empty(&self.username)
+                    };
                     req.password = non_empty(&self.password);
                 }
                 req.remember_password = self.remember_password;
@@ -881,6 +903,7 @@ struct Tab {
     resize_retry: bool,
     status: Option<String>,
     network_status: Option<SessionNetworkStatus>,
+    rdp: Option<RdpTab>,
 }
 
 impl Tab {
@@ -916,6 +939,9 @@ impl Tab {
     }
 
     fn pump(&mut self, req_tx: &UnboundedSender<UiRequest>) {
+        if self.rdp.is_some() {
+            return;
+        }
         let mut data = Vec::new();
         while let Ok(chunk) = self.input_rx.try_recv() {
             data.extend_from_slice(&chunk);
@@ -934,6 +960,9 @@ impl Tab {
     }
 
     fn resize_if_needed(&mut self, req_tx: &UnboundedSender<UiRequest>) {
+        if self.rdp.is_some() {
+            return;
+        }
         let (cols, rows) = self.backend.size();
         if cols > 0 && rows > 0 && (cols, rows) != self.size {
             self.size = (cols, rows);
@@ -975,6 +1004,7 @@ impl XtShellApp {
             .expect("create tokio runtime");
 
         let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
+        let (rdp_cert_tx, rdp_cert_rx) = mpsc::channel::<RdpCertPrompt>();
         let sink: Arc<dyn EventSink> = Arc::new(EguiEventSink {
             ctx: cc.egui_ctx.clone(),
             tx: event_tx.clone(),
@@ -1121,6 +1151,10 @@ impl XtShellApp {
             sftp: None,
             zmodem_prompts: Vec::new(),
             zmodem_status: String::new(),
+            rdp_cert_tx,
+            rdp_cert_rx,
+            rdp_cert_prompts: Vec::new(),
+            rdp_cert_active: None,
         };
         app.add_local_tab(&cc.egui_ctx);
         // 2.0 自动化/调试 hook: pre-launch a saved profile when set.
@@ -1241,6 +1275,8 @@ impl eframe::App for XtShellApp {
         for tab in &mut self.tabs {
             tab.pump(&req_tx);
         }
+        self.poll_rdp_tabs();
+        self.poll_rdp_cert_prompts();
         if !self.tabs.is_empty() {
             self.active = self.active.min(self.tabs.len() - 1);
         }
@@ -1254,5 +1290,6 @@ impl eframe::App for XtShellApp {
         self.show_profile_form(&ctx);
         self.show_auth_retry(&ctx);
         self.show_zmodem_prompts(&ctx);
+        self.show_rdp_cert_prompt(&ctx);
     }
 }

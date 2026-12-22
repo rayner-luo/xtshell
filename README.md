@@ -1,6 +1,6 @@
 # xtshell
 
-**SSH / Telnet / Serial / Local Shell 原生桌面终端管理工具。**
+**SSH / Telnet / Serial / Local Shell / RDP 原生桌面终端与远程桌面管理工具。**
 
 xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或 Electron；终端控件基于 `alacritty_terminal`（Rust 版）。
 连接协议、会话、档案、SFTP、ZMODEM 等能力集中在无 UI 依赖的 `xtshell-core` 中，由原生应用、终端控件和核心库分层实现。
@@ -19,6 +19,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 ### 多协议终端
 
+- **RDP**：基于 IronRDP 的内嵌图形远程桌面标签，支持密码/NLA 认证、首次证书指纹确认、键盘/鼠标/滚轮输入；当前暂不包含剪贴板、音频和磁盘重定向。
 - **SSH**：支持密码认证、私钥认证及私钥口令；内置 `known_hosts` 主机密钥校验，首次连接弹窗确认指纹，密钥变更时给出风险提示。
 - **Telnet**：跨数据块处理 IAC 协商序列，避免控制命令泄漏到终端输出。
 - **Serial**：支持配置串口、波特率、数据位、停止位和校验位。
@@ -28,7 +29,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 - 多会话标签页，支持切换、关闭、断开、重连、重命名和克隆。
 - 会话档案以文件夹树管理，支持新建、编辑、删除、拖拽整理和目录双击内联重命名。
-- 档案支持 SSH、Telnet、Serial、Local 四种协议，包含终端外观和 SSH 转发配置。
+- 档案支持 SSH、Telnet、Serial、Local、RDP 五种协议，包含终端外观和 SSH 转发配置。
 - 密码与私钥口令使用 AES-256-GCM 加密后保存到本地。
 - 界面支持简体中文、繁體中文和 English，提供深色/浅色主题及多种终端配色方案。
 

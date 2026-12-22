@@ -2,7 +2,7 @@ use super::*;
 use super::theme::{dialog_button, dialog_footer};
 
 impl XtShellApp {
-    fn new_tab(
+    pub(super) fn new_tab(
         &mut self,
         ctx: &egui::Context,
         session_id: String,
@@ -37,6 +37,7 @@ impl XtShellApp {
             resize_retry: false,
             status: None,
             network_status: None,
+            rdp: None,
         }
     }
 
@@ -142,6 +143,14 @@ impl XtShellApp {
                 ),
                 _ => format!("Telnet {}", req.host.clone().unwrap_or_default()),
             },
+            "rdp" => match req.username.as_deref() {
+                Some(user) if !user.is_empty() => format!(
+                    "RDP {}@{}",
+                    user,
+                    req.host.clone().unwrap_or_default()
+                ),
+                _ => format!("RDP {}", req.host.clone().unwrap_or_default()),
+            },
             "serial" => format!(
                 "Serial {}",
                 req.serial_port.clone().unwrap_or_default()
@@ -160,13 +169,29 @@ impl XtShellApp {
         };
         let profiles = self.profiles.clone();
         let req_for_save = req.clone();
-        if let Err(err) = self
+        let saved_id = match self
             .rt
             .block_on(async move { profiles.lock().await.upsert_session(req_for_save) })
         {
-            let mut form = form;
-            form.error = tf("保存档案失败: {err}", &[("err", (err).to_string())]);
-            self.profile_form = Some(form);
+            Ok(id) => id,
+            Err(err) => {
+                let mut form = form;
+                form.error = tf("保存档案失败: {err}", &[("err", (err).to_string())]);
+                self.profile_form = Some(form);
+                return;
+            }
+        };
+        if req.protocol == "rdp" {
+            let options = xtshell_rdp::RdpConnectOptions {
+                host: req.host.clone().unwrap_or_default(),
+                port: req.port.unwrap_or(3389),
+                username: req.username.clone().unwrap_or_default(),
+                password: req.password.clone().unwrap_or_default(),
+                domain: None,
+                width: 1280,
+                height: 800,
+            };
+            self.open_rdp_tab(ctx, options, title, Some(saved_id));
             return;
         }
         let config = SessionConfig {
@@ -215,6 +240,30 @@ impl XtShellApp {
             .as_ref()
             .map(|profile| profile.protocol.clone())
             .unwrap_or_default();
+        if protocol == "rdp" {
+            let config = self.rt.block_on(async {
+                self.profiles
+                    .lock()
+                    .await
+                    .build_session_config(&profile_id)
+            });
+            match config {
+                Ok(config) => {
+                    let options = Self::rdp_options_from_config(&config);
+                    self.open_rdp_tab(
+                        ctx,
+                        options,
+                        title,
+                        Some(profile_id_for_tab),
+                    );
+                }
+                Err(err) => {
+                    self.status = tf("启动档案失败: {err}", &[("err", (err).to_string())]);
+                    log::error!("{}", self.status);
+                }
+            }
+            return;
+        }
         let result = self.rt.block_on(xtshell_core::connector::launch_from_profile(
             self.core.clone(),
             self.profiles.clone(),
@@ -339,6 +388,11 @@ impl XtShellApp {
         let font_family = source.font_family.clone();
         let font_size = source.font_size;
         let color_scheme = source.color_scheme.clone();
+        let rdp_options = source.rdp.as_ref().map(|rdp| rdp.options().clone());
+        if let Some(options) = rdp_options {
+            self.open_rdp_tab(ctx, options, title, profile_id);
+            return;
+        }
         let config = self.rt.block_on(async {
             let mgr = self.mgr.clone();
             let guard = mgr.lock().await;
@@ -451,6 +505,11 @@ impl XtShellApp {
             self.active = self.tabs.len().saturating_sub(1);
         }
         self.hostkey_prompts.retain(|p| p.session_id != tab.session_id);
+        if let Some(rdp) = tab.rdp.as_ref() {
+            rdp.close();
+            log::info!("closed RDP tab {}", tab.session_id);
+            return;
+        }
         let mgr = self.mgr.clone();
         let gate = self.core.host_key_gate.clone();
         let session_id = tab.session_id.clone();
@@ -482,6 +541,20 @@ impl XtShellApp {
         };
         if !tab.closed {
             self.status = tr("当前会话未断开").to_string();
+            return;
+        }
+        if tab.rdp.is_some() {
+            let options = tab.rdp.as_ref().unwrap().options().clone();
+            let title = tab.title.clone();
+            let profile_id = tab.profile_id.clone();
+            let active_index = self.active.min(self.tabs.len() - 1);
+            self.tabs.remove(active_index);
+            if active_index < self.active {
+                self.active -= 1;
+            } else if self.active >= self.tabs.len() {
+                self.active = self.tabs.len().saturating_sub(1);
+            }
+            self.open_rdp_tab(ctx, options, title, profile_id);
             return;
         }
         let active_index = self.active.min(self.tabs.len() - 1);

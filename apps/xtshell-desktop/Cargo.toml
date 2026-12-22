@@ -27,6 +27,7 @@ chrono = "0.4"
 image = { version = "0.25", default-features = false, features = ["png"] }
 xtshell-core = { path = "../../crates/xtshell-core" }
 xtshell-terminal = { path = "../../crates/xtshell-terminal" }
+xtshell-rdp = { path = "../../crates/xtshell-rdp" }
 
 [build-dependencies]
 tauri-winres = "0.3"

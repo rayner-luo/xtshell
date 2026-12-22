@@ -191,6 +191,7 @@ impl XtShellApp {
                                             "telnet" => "Telnet",
                                             "serial" => "Serial",
                                             "local" => "Local",
+                                            "rdp" => "RDP",
                                             other => other,
                                         })
                                         .width(160.0)
@@ -200,17 +201,37 @@ impl XtShellApp {
                                                 ("telnet", "Telnet"),
                                                 ("serial", "Serial"),
                                                 ("local", "Local"),
+                                                ("rdp", "RDP"),
                                             ] {
-                                                ui.selectable_value(
+                                                let old_default = match form.protocol.as_str() {
+                                                    "ssh" => "22",
+                                                    "telnet" => "23",
+                                                    "rdp" => "3389",
+                                                    _ => "",
+                                                };
+                                                let new_default = match value {
+                                                    "ssh" => "22",
+                                                    "telnet" => "23",
+                                                    "rdp" => "3389",
+                                                    _ => "",
+                                                };
+                                                let old_port = form.port.trim().to_string();
+                                                let response = ui.selectable_value(
                                                     &mut form.protocol,
                                                     value.to_string(),
                                                     label,
                                                 );
+                                                if response.changed()
+                                                    && (old_port.is_empty()
+                                                        || old_port == old_default)
+                                                {
+                                                    form.port = new_default.to_string();
+                                                }
                                             }
                                         });
                                     ui.end_row();
                                     match form.protocol.as_str() {
-                                        "ssh" | "telnet" => {
+                                        "ssh" | "telnet" | "rdp" => {
                                             ui.label(tr("主机"));
                                             ui.add(
                                                 egui::TextEdit::singleline(&mut form.host)
@@ -223,11 +244,15 @@ impl XtShellApp {
                                                     .desired_width(80.0),
                                             );
                                             ui.end_row();
-                                            if form.protocol == "telnet" {
-                                                ui.label(tr("账号"));
+                                            if form.protocol == "telnet" || form.protocol == "rdp" {
+                                                ui.label(if form.protocol == "rdp" { tr("用户名") } else { tr("账号") });
                                                 ui.add(
                                                     egui::TextEdit::singleline(&mut form.username)
-                                                        .hint_text("root"),
+                                                        .hint_text(if form.protocol == "rdp" {
+                                                            "Administrator / DOMAIN\\user"
+                                                        } else {
+                                                            "root"
+                                                        }),
                                                 );
                                                 ui.end_row();
                                                 ui.label(tr("密码"));
@@ -526,10 +551,12 @@ impl XtShellApp {
                                             .hint_text(name_placeholder),
                                     );
                                     ui.end_row();
-                                    if form.protocol == "ssh" || form.protocol == "telnet" {
+                                    if form.protocol == "ssh" || form.protocol == "telnet" || form.protocol == "rdp" {
                                         let remember_label =
                                             if form.id.is_some() && form.has_stored_password {
                                                 tr("已记住密码（留空密码框则保留原密码）")
+                                            } else if form.protocol == "rdp" {
+                                                tr("加密保存密码（默认不记住）")
                                             } else {
                                                 tr("加密保存密码/私钥口令（默认不记住）")
                                             };
