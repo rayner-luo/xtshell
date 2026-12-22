@@ -483,4 +483,17 @@ mod tests {
             assert_eq!(action, &found_action);
         }
     }
+
+    #[test]
+    fn ctrl_x_maps_to_exit_character() {
+        let layout = BindingsLayout::default();
+        assert_eq!(
+            layout.get_action(
+                InputKind::KeyCode(Key::X),
+                Modifiers::CTRL | Modifiers::COMMAND,
+                TerminalMode::empty(),
+            ),
+            BindingAction::Char('\x18')
+        );
+    }
 }

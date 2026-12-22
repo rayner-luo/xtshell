@@ -108,6 +108,7 @@ impl XtShellApp {
         let ctx = ui.ctx().clone();
         let mut focus_terminal = self.focus_terminal;
         self.focus_terminal = false;
+        let mut terminal_focused = false;
         let tab_count = self.tabs.len();
         let active_tab_index = if tab_count == 0 {
             0
@@ -278,6 +279,7 @@ impl XtShellApp {
                     if request_focus {
                         focus_terminal = false;
                     }
+                    terminal_focused = false;
                 } else {
                 let family_value = tab.font_family.as_deref().unwrap_or(&defaults_font);
                 let family = terminal_font_family(family_value, &loaded_terminal_fonts);
@@ -296,10 +298,13 @@ impl XtShellApp {
                     .set_theme(theme);
                 let response = ui.add(terminal);
                 let secondary_clicked = response.secondary_clicked();
+                let focus_requested = focus_terminal;
                 if response.clicked() || secondary_clicked || focus_terminal {
                     response.request_focus();
                     focus_terminal = false;
                 }
+                terminal_focused =
+                    response.has_focus() || focus_requested || response.clicked() || secondary_clicked;
                 if secondary_clicked {
                     if let Some(text) = arboard::Clipboard::new()
                         .ok()
@@ -318,6 +323,7 @@ impl XtShellApp {
                 }
             }
         });
+        self.terminal_focused = terminal_focused;
         self.tab_scroll_x = tab_scroll_x;
         self.tab_scroll_max_x = tab_scroll_max_x;
         if let Some(index) = select_tab {

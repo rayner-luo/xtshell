@@ -204,6 +204,7 @@ pub struct XtShellApp {
     tab_scroll_last_active: usize,
     tab_scroll_last_count: usize,
     focus_terminal: bool,
+    terminal_focused: bool,
     next_ui_id: u64,
     local_count: u32,
     status: String,
@@ -1179,6 +1180,7 @@ impl XtShellApp {
             tab_scroll_last_active: usize::MAX,
             tab_scroll_last_count: usize::MAX,
             focus_terminal: true,
+            terminal_focused: false,
             next_ui_id: 0,
             local_count: 0,
             status: String::new(),
@@ -1394,17 +1396,35 @@ fn clipboard_shortcut(key: egui::Key, modifiers: egui::Modifiers) -> Option<Clip
     }
 }
 
+fn raw_keyboard_surface_focused(
+    is_rdp: bool,
+    rdp_focused: bool,
+    terminal_focused: bool,
+    request_focus: bool,
+) -> bool {
+    if is_rdp {
+        rdp_focused || request_focus
+    } else {
+        terminal_focused || request_focus
+    }
+}
+
 impl XtShellApp {
     /// eframe clipboard shortcuts are disabled so an RDP surface can receive
-    /// raw Ctrl+C/X/V (required for clipboard file paste). Re-create the normal
-    /// egui Copy/Cut/Paste events for every other focused widget.
+    /// raw Ctrl+C/X/V (required for clipboard file paste). Terminal surfaces
+    /// also need the raw key events so control codes such as Ctrl+X (0x18)
+    /// reach the shell. Re-create egui Copy/Cut/Paste events for other widgets.
     fn bridge_clipboard_shortcuts(&self, ctx: &egui::Context) {
-        let rdp_focused = self
-            .tabs
-            .get(self.active)
-            .and_then(|tab| tab.rdp.as_ref())
-            .is_some_and(|rdp| rdp.is_focused());
-        if rdp_focused {
+        let active_tab = self.tabs.get(self.active);
+        let keyboard_surface_focused = active_tab.is_some_and(|tab| {
+            raw_keyboard_surface_focused(
+                tab.rdp.is_some(),
+                tab.rdp.as_ref().is_some_and(|rdp| rdp.is_focused()),
+                self.terminal_focused,
+                self.focus_terminal,
+            )
+        });
+        if keyboard_surface_focused {
             return;
         }
         let events = ctx.input(|input| input.events.clone());
@@ -1461,5 +1481,21 @@ impl XtShellApp {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod clipboard_bridge_tests {
+    use super::raw_keyboard_surface_focused;
+
+    #[test]
+    fn focused_terminal_and_rdp_keep_raw_clipboard_shortcuts() {
+        // Terminal focus must bypass the bridge so Ctrl+X reaches the shell as 0x18.
+        assert!(raw_keyboard_surface_focused(false, false, true, false));
+        assert!(raw_keyboard_surface_focused(false, false, false, true));
+        assert!(raw_keyboard_surface_focused(true, true, false, false));
+        assert!(raw_keyboard_surface_focused(true, false, false, true));
+        assert!(!raw_keyboard_surface_focused(false, false, false, false));
+        assert!(!raw_keyboard_surface_focused(true, false, false, false));
     }
 }

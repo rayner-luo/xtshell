@@ -199,6 +199,7 @@ impl<'a> TerminalView<'a> {
                 egui::Event::Text(_)
                 | egui::Event::Key { .. }
                 | egui::Event::Copy
+                | egui::Event::Cut
                 | egui::Event::Paste(_) => input_actions.push(process_keyboard_event(
                     event,
                     self.backend,
@@ -500,6 +501,7 @@ fn process_keyboard_event(
                 InputAction::WriteToClipboard(content)
             }
         }
+        egui::Event::Cut => InputAction::BackendCall(BackendCommand::Write([0x18].to_vec())),
         egui::Event::Key {
             key,
             pressed,
