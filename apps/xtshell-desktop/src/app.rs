@@ -24,6 +24,7 @@ use xtshell_rdp::RdpCertPrompt;
 
 
 mod dialogs;
+mod diagnostics;
 mod i18n;
 mod events;
 mod menu;
@@ -184,6 +185,7 @@ enum AppAction {
     AppLog,
     ToggleSessionLog,
     NetworkStatus,
+    Diagnostics,
 }
 
 pub struct XtShellApp {
@@ -226,6 +228,7 @@ pub struct XtShellApp {
     mcp_port: Arc<AtomicU16>,
     log_dialog: bool,
     network_dialog: bool,
+    diagnostics: Option<diagnostics::DiagnosticsDialog>,
     profile_form: Option<ProfileForm>,
     auth_retry: Option<AuthRetry>,
     pending_password_saves: HashMap<String, PendingPasswordSave>,
@@ -1207,6 +1210,7 @@ impl XtShellApp {
             mcp_port,
             log_dialog: false,
             network_dialog: false,
+            diagnostics: None,
             profile_form: None,
             auth_retry: None,
             pending_password_saves: HashMap::new(),
@@ -1263,6 +1267,9 @@ impl XtShellApp {
                 "mcp" => app.mcp_dialog = true,
                 "log" => app.log_dialog = true,
                 "network" => app.network_dialog = true,
+                "diagnostics" | "diag" => {
+                    app.diagnostics = Some(diagnostics::DiagnosticsDialog::new());
+                }
                 "new" => {
                     let form = app.new_connect_form(None);
                     app.profile_form = Some(form);
@@ -1350,6 +1357,7 @@ impl eframe::App for XtShellApp {
         self.show_terminal_area(ui, &req_tx);
         self.show_settings_dialogs(&ctx);
         self.show_network_dialog(&ctx);
+        self.show_diagnostics_dialog(&ctx);
         self.show_hostkey_prompt(&ctx);
         self.show_profile_form(&ctx);
         self.show_auth_retry(&ctx);

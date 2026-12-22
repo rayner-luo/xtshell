@@ -582,6 +582,19 @@ impl XtShellApp {
                         app_action = Some(AppAction::Mcp);
                         ui.close();
                     }
+                    if menu_icon_row(
+                        ui,
+                        &toolbar_icons.diagnostic,
+                        toolbar_palette.blue,
+                        tr("诊断"),
+                        "",
+                        true,
+                        false,
+                        false,
+                    ) {
+                        app_action = Some(AppAction::Diagnostics);
+                        ui.close();
+                    }
                 });
                 ui.menu_button(tr("帮助"), |ui| {
                     menu_popup_style(ui);
@@ -693,6 +706,12 @@ impl XtShellApp {
                         palette.blue, palette.blue, false, None, None,
                     ) {
                         app_action = Some(AppAction::Mcp);
+                    }
+                    if toolbar_icon_button(
+                        ui, palette, &icons.diagnostic, tr("诊断"), true,
+                        palette.blue, palette.blue, false, None, None,
+                    ) {
+                        app_action = Some(AppAction::Diagnostics);
                     }
                     toolbar_divider(ui, palette.divider);
                     let log_tip = match &active_log_path {
@@ -812,6 +831,11 @@ impl XtShellApp {
                     }
                 }
                 AppAction::Mcp => self.mcp_dialog = true,
+                AppAction::Diagnostics => {
+                    if self.diagnostics.is_none() {
+                        self.diagnostics = Some(diagnostics::DiagnosticsDialog::new());
+                    }
+                }
                 AppAction::About => self.about_dialog = true,
                 AppAction::AppLog => self.log_dialog = true,
                 AppAction::ToggleSessionLog => self.toggle_session_log(),
