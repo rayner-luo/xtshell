@@ -49,7 +49,7 @@ EventLoop，所以回退必须是进程级重启，不能在同一进程里再�
 
 当前已在 2.0 上验证/实现:
 
-- CPU 软件渲染回退（`dev_rdp`）：winit + egui-winit + CPU 光栅器 + softbuffer，支持
+- CPU 软件渲染回退：winit + egui-winit + CPU 光栅器 + softbuffer，支持
   `--software` / `XTSHELL_RENDERER=software` 直接启动；GPU 初始化失败时自动以新进程回退。
   已在 Xvfb 下验证窗口启动、鼠标/键盘输入、诊断弹窗探测结果绘制；代码同时通过 Linux/Windows
   CPU 目标编译检查。

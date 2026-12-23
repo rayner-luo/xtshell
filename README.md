@@ -5,7 +5,7 @@
 xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或 Electron；无可用图形适配器时支持切换 CPU 软件渲染；终端控件基于 `alacritty_terminal`（Rust 版）。
 连接协议、会话、档案、SFTP、ZMODEM 等能力集中在无 UI 依赖的 `xtshell-core` 中，由原生应用、终端控件和核心库分层实现。
 
-当前版本：**2.0.3** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
+当前版本：**2.0.4** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
 
 > **版本选择**：Windows Server 2016 / 仅有基本显示器的 RDP 云主机可使用 2.0 的 CPU 软件渲染模式（启动参数 `--software` 或环境变量 `XTSHELL_RENDERER=software`）；也可以使用 [1.x 版本](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3)（Tauri + WebView2）。
 
@@ -13,7 +13,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 ![xtshell 1.3.2 主界面](docs/screenshots/main.png)
 
-*左侧目录树与 2.0.3 一致，会话、SFTP 和收起按钮集中在左侧竖栏。*
+*左侧目录树与 2.0.4 一致，会话、SFTP 和收起按钮集中在左侧竖栏。*
 
 ## 功能
 
@@ -61,7 +61,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 ## 下载与安装
 
-最新版本：**2.0.3**。文件可从 [Releases 页面](https://github.com/rayner-luo/xtshell/releases/latest) 下载，各文件命名如下（`<version>` 为版本号）：
+最新版本：**2.0.4**。文件可从 [Releases 页面](https://github.com/rayner-luo/xtshell/releases/latest) 下载，各文件命名如下（`<version>` 为版本号）：
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
@@ -133,8 +133,8 @@ cargo test
 推送 `v2.*` 格式的标签会触发 [Release](.github/workflows/release.yml) 工作流：依次构建 Windows x64、Linux x64/arm64、macOS x64/arm64 的产物，所有构建任务完成后自动创建或更新 GitHub Release，并生成 `SHA256SUMS.txt`。标签版本必须与 `apps/xtshell-desktop/Cargo.toml` 中的 `version` 一致。
 
 ```bash
-git tag -a v2.0.3 -m 'Release v2.0.3'
-git push origin v2.0.3
+git tag -a v2.0.4 -m 'Release v2.0.4'
+git push origin v2.0.4
 ```
 
 Windows 交叉构建、脚本打包和发布产物命名的细节见 [2.0 应用开发文档](apps/xtshell-desktop/README.md)。
@@ -142,7 +142,7 @@ Windows 交叉构建、脚本打包和发布产物命名的细节见 [2.0 应用
 ## 仓库结构
 
 ```text
-apps/xtshell-desktop/     2.0 原生桌面应用（egui / eframe）
+apps/xtshell-desktop/     2.0 原生桌面应用（egui / eframe + CPU 软件渲染回退）
 crates/xtshell-core/      无 UI 依赖的核心库：会话、协议、档案、SFTP、ZMODEM
 crates/xtshell-terminal/  基于 alacritty_terminal 的 egui 终端控件
 src/                     1.x Tauri + Vue 旧版源码（保留）
@@ -153,14 +153,14 @@ docs/                     设计文档与截图
 
 2.0 应用源码位于 `apps/xtshell-desktop/src/app/`，按功能拆分为菜单、侧栏、终端、对话框、SFTP、设置、主题等模块；详细架构与已实现功能清单见 [应用开发文档](apps/xtshell-desktop/README.md)。
 
-## 最近更新（2.0.3）
+## 最近更新（2.0.4）
 
-- 新增内嵌 RDP 远程桌面会话：IronRDP 图形渲染、NLA/密码认证、首次证书指纹确认、键盘/鼠标/滚轮输入。
-- RDP 支持剪贴板重定向（Windows/macOS 支持文件传输，Linux 支持文本/图片）、磁盘目录重定向和默认打印机重定向。
-- RDP 档案和连接表单新增分辨率下拉选择，默认 1280x800。
-- 新增端口诊断功能，可从「工具 → 诊断」或工具栏进入，支持单端口、多端口（逗号分隔）和端口范围（连字符）。
-- 修复串口会话输入/关闭后偶发卡死以及关闭后 COM 句柄未及时释放的问题。
-- 档案保存提示改为“配置文件已保存”，不再显示档案 UUID。
+- 新增 CPU 软件渲染回退路径（winit + egui-winit + CPU 光栅器 + softbuffer），支持 `--software` / `XTSHELL_RENDERER=software`；GPU 初始化失败时自动在新进程中回退，可在仅有基本显示器的 Windows Server 2016 RDP 云主机运行。
+- 修复 RDP 远端指针被合成进帧缓冲导致的双鼠标指针与拖影问题，改为仅显示本地系统指针。
+- 修复终端 `Ctrl+X` 被剪贴板桥接拦截导致 Linux nano 无法退出的问题，原始 Ctrl+X/C/V 按键直达终端。
+- 修复终端多行复制带入网格行尾填充空格的问题，正确保留换行并处理自动软换行。
+- 端口诊断弹窗调整：开始/停止单按钮切换、清空按钮置底、固定高度结果面板与溢出滚动条、目标地址和目标端口输入框等宽，结果面板始终显示。
+- 版本号升级为 2.0.4；Linux 包仍要求 glibc ≥ 2.35。
 
 更多变更与历史版本见 [Releases](https://github.com/rayner-luo/xtshell/releases)。
 
