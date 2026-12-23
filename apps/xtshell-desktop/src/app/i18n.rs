@@ -271,6 +271,8 @@ fn table(zh: &str) -> Option<(&'static str, &'static str)> {
         "开始" => Some(("開始", "Start")),
         "停止" => Some(("停止", "Stop")),
         "清空结果" => Some(("清除結果", "Clear results")),
+        "目标端口" => Some(("目標連接埠", "Target ports")),
+        "暂无探测结果" => Some(("暫無探查結果", "No probe results yet")),
         "已探测 {done}/{total}" => Some(("已探查 {done}/{total}", "Probed {done}/{total}")),
         "开放 {open}，关闭 {closed}，超时 {timeout}，错误 {error}，等待 {pending}" => Some(("開放 {open}，關閉 {closed}，逾時 {timeout}，錯誤 {error}，等待 {pending}", "Open {open}, closed {closed}, timeout {timeout}, error {error}, pending {pending}")),
         "已停止：开放 {open}，关闭 {closed}，超时 {timeout}，错误 {error}" => Some(("已停止：開放 {open}，關閉 {closed}，逾時 {timeout}，錯誤 {error}", "Stopped: open {open}, closed {closed}, timeout {timeout}, error {error}")),

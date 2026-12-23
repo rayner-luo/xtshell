@@ -10,6 +10,12 @@ const DIAGNOSTIC_CONCURRENCY: usize = 64;
 const DIAGNOSTIC_DEFAULT_TIMEOUT_MS: u64 = 1000;
 const DIAGNOSTIC_MIN_TIMEOUT_MS: u64 = 100;
 const DIAGNOSTIC_MAX_TIMEOUT_MS: u64 = 10_000;
+const DIAGNOSTIC_INPUT_WIDTH: f32 = 360.0;
+const DIAGNOSTIC_RESULTS_HEIGHT: f32 = 280.0;
+const RESULT_COL_PORT: f32 = 68.0;
+const RESULT_COL_STATUS: f32 = 84.0;
+const RESULT_COL_ELAPSED: f32 = 88.0;
+const RESULT_COL_DETAIL: f32 = 300.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PortStatus {
@@ -235,15 +241,15 @@ impl DiagnosticsDialog {
                             !self.running,
                             egui::TextEdit::singleline(&mut self.target)
                                 .hint_text("192.168.1.1 或 hostname")
-                                .desired_width(300.0),
+                                .desired_width(DIAGNOSTIC_INPUT_WIDTH),
                         );
                         ui.end_row();
-                        ui.label(tr("端口"));
+                        ui.label(tr("目标端口"));
                         ui.add_enabled(
                             !self.running,
                             egui::TextEdit::singleline(&mut self.ports_input)
                                 .hint_text("22,80,443,8000-8010")
-                                .desired_width(360.0),
+                                .desired_width(DIAGNOSTIC_INPUT_WIDTH),
                         );
                         ui.end_row();
                         ui.label(tr("超时 (ms)"));
@@ -280,107 +286,7 @@ impl DiagnosticsDialog {
                     );
                 }
 
-                if have_results {
-                    let (open, closed, timeout, error, pending) = self.counts();
-                    if self.running {
-                        ui.label(tf(
-                            "开放 {open}，关闭 {closed}，超时 {timeout}，错误 {error}，等待 {pending}",
-                            &[
-                                ("open", open.to_string()),
-                                ("closed", closed.to_string()),
-                                ("timeout", timeout.to_string()),
-                                ("error", error.to_string()),
-                                ("pending", pending.to_string()),
-                            ],
-                        ));
-                    } else {
-                        let text = if self.cancelled {
-                            tf(
-                                "已停止：开放 {open}，关闭 {closed}，超时 {timeout}，错误 {error}",
-                                &[
-                                    ("open", open.to_string()),
-                                    ("closed", closed.to_string()),
-                                    ("timeout", timeout.to_string()),
-                                    ("error", error.to_string()),
-                                ],
-                            )
-                        } else {
-                            tf(
-                                "探测完成：开放 {open}，关闭 {closed}，超时 {timeout}，错误 {error}",
-                                &[
-                                    ("open", open.to_string()),
-                                    ("closed", closed.to_string()),
-                                    ("timeout", timeout.to_string()),
-                                    ("error", error.to_string()),
-                                ],
-                            )
-                        };
-                        ui.label(text);
-                    }
-                    ui.add_space(4.0);
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.add_sized(
-                            [76.0, 20.0],
-                            egui::Label::new(egui::RichText::new(tr("端口")).strong()),
-                        );
-                        ui.add_sized(
-                            [88.0, 20.0],
-                            egui::Label::new(egui::RichText::new(tr("状态")).strong()),
-                        );
-                        ui.add_sized(
-                            [96.0, 20.0],
-                            egui::Label::new(egui::RichText::new(tr("耗时")).strong()),
-                        );
-                        ui.add_sized(
-                            [330.0, 20.0],
-                            egui::Label::new(egui::RichText::new(tr("说明")).strong()),
-                        );
-                    });
-                    egui::ScrollArea::vertical()
-                        .max_height(330.0)
-                        .auto_shrink([false, true])
-                        .show_rows(ui, 21.0, self.entries.len(), |ui, row_range| {
-                            for index in row_range {
-                                let entry = &self.entries[index];
-                                let (label, color) = status_style(&entry.status, ui);
-                                ui.horizontal(|ui| {
-                                    ui.add_sized(
-                                        [76.0, 20.0],
-                                        egui::Label::new(
-                                            egui::RichText::new(entry.port.to_string()).monospace(),
-                                        ),
-                                    );
-                                    ui.add_sized(
-                                        [88.0, 20.0],
-                                        egui::Label::new(
-                                            egui::RichText::new(label).color(color),
-                                        ),
-                                    );
-                                    ui.add_sized(
-                                        [96.0, 20.0],
-                                        egui::Label::new(
-                                            entry
-                                                .elapsed_ms
-                                                .map(|ms| format!("{ms} ms"))
-                                                .unwrap_or_else(|| "-".to_string()),
-                                        ),
-                                    );
-                                    let detail = match &entry.status {
-                                        PortStatus::Pending => "",
-                                        PortStatus::Open => tr("端口开放"),
-                                        PortStatus::Closed => tr("连接被拒绝"),
-                                        PortStatus::Timeout => tr("连接超时"),
-                                        PortStatus::Error(message) => message.as_str(),
-                                    };
-                                    ui.add_sized(
-                                        [330.0, 20.0],
-                                        egui::Label::new(detail).truncate(),
-                                    );
-                                });
-                            }
-                        });
-                }
+                self.show_results_panel(ui);
 
                 dialog_footer(ui, |ui| {
                     let toggle_label = if self.running {
@@ -393,7 +299,7 @@ impl DiagnosticsDialog {
                     }
                     if dialog_button(
                         ui,
-                        tr("清空结果"),
+                        tr("清空"),
                         false,
                         !self.running && (have_results || self.error.is_some()),
                     )
@@ -419,6 +325,124 @@ impl DiagnosticsDialog {
             }
         }
         true
+    }
+
+    fn show_results_panel(&self, ui: &mut egui::Ui) {
+        let (open, closed, timeout, error, pending) = self.counts();
+        egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
+            .corner_radius(egui::CornerRadius::same(4))
+            .inner_margin(egui::Margin::same(8))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                if self.entries.is_empty() {
+                    ui.weak(tr("暂无探测结果"));
+                } else if self.running {
+                    ui.label(tf(
+                        "开放 {open}，关闭 {closed}，超时 {timeout}，错误 {error}，等待 {pending}",
+                        &[
+                            ("open", open.to_string()),
+                            ("closed", closed.to_string()),
+                            ("timeout", timeout.to_string()),
+                            ("error", error.to_string()),
+                            ("pending", pending.to_string()),
+                        ],
+                    ));
+                } else {
+                    let text = if self.cancelled {
+                        tf(
+                            "已停止：开放 {open}，关闭 {closed}，超时 {timeout}，错误 {error}",
+                            &[
+                                ("open", open.to_string()),
+                                ("closed", closed.to_string()),
+                                ("timeout", timeout.to_string()),
+                                ("error", error.to_string()),
+                            ],
+                        )
+                    } else {
+                        tf(
+                            "探测完成：开放 {open}，关闭 {closed}，超时 {timeout}，错误 {error}",
+                            &[
+                                ("open", open.to_string()),
+                                ("closed", closed.to_string()),
+                                ("timeout", timeout.to_string()),
+                                ("error", error.to_string()),
+                            ],
+                        )
+                    };
+                    ui.label(text);
+                }
+                ui.add_space(4.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.add_sized(
+                        [RESULT_COL_PORT, 20.0],
+                        egui::Label::new(egui::RichText::new(tr("端口")).strong()),
+                    );
+                    ui.add_sized(
+                        [RESULT_COL_STATUS, 20.0],
+                        egui::Label::new(egui::RichText::new(tr("状态")).strong()),
+                    );
+                    ui.add_sized(
+                        [RESULT_COL_ELAPSED, 20.0],
+                        egui::Label::new(egui::RichText::new(tr("耗时")).strong()),
+                    );
+                    ui.add_sized(
+                        [RESULT_COL_DETAIL, 20.0],
+                        egui::Label::new(egui::RichText::new(tr("说明")).strong()),
+                    );
+                });
+                ui.add_space(2.0);
+                let scroll = egui::ScrollArea::vertical()
+                    .id_salt("xtshell-diagnostics-results-scroll")
+                    .max_height(DIAGNOSTIC_RESULTS_HEIGHT)
+                    .auto_shrink([false, false]);
+                if self.entries.is_empty() {
+                    scroll.show(ui, |_ui| {});
+                } else {
+                    scroll.show_rows(ui, 21.0, self.entries.len(), |ui, row_range| {
+                        for index in row_range {
+                            let entry = &self.entries[index];
+                            let (label, color) = status_style(&entry.status, ui);
+                            ui.horizontal(|ui| {
+                                ui.add_sized(
+                                    [RESULT_COL_PORT, 20.0],
+                                    egui::Label::new(
+                                        egui::RichText::new(entry.port.to_string()).monospace(),
+                                    ),
+                                );
+                                ui.add_sized(
+                                    [RESULT_COL_STATUS, 20.0],
+                                    egui::Label::new(
+                                        egui::RichText::new(label).color(color),
+                                    ),
+                                );
+                                ui.add_sized(
+                                    [RESULT_COL_ELAPSED, 20.0],
+                                    egui::Label::new(
+                                        entry
+                                            .elapsed_ms
+                                            .map(|ms| format!("{ms} ms"))
+                                            .unwrap_or_else(|| "-".to_string()),
+                                    ),
+                                );
+                                let detail = match &entry.status {
+                                    PortStatus::Pending => "",
+                                    PortStatus::Open => tr("端口开放"),
+                                    PortStatus::Closed => tr("连接被拒绝"),
+                                    PortStatus::Timeout => tr("连接超时"),
+                                    PortStatus::Error(message) => message.as_str(),
+                                };
+                                ui.add_sized(
+                                    [RESULT_COL_DETAIL, 20.0],
+                                    egui::Label::new(detail).truncate(),
+                                );
+                            });
+                        }
+                    });
+                }
+            });
     }
 
     fn counts(&self) -> (usize, usize, usize, usize, usize) {
