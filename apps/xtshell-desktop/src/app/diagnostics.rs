@@ -113,11 +113,22 @@ impl DiagnosticsDialog {
     }
 
     fn stop(&mut self) {
-        if self.running {
-            if let Some(cancel) = self.cancel_tx.as_ref() {
-                let _ = cancel.send(true);
-            }
+        if !self.running {
+            return;
         }
+        // Absorb any results already queued before switching the button back
+        // to Start, then detach the old scan. Its tasks still observe the
+        // cancellation signal and wind down in the background.
+        self.poll_events();
+        if !self.running {
+            return;
+        }
+        if let Some(cancel) = self.cancel_tx.take() {
+            let _ = cancel.send(true);
+        }
+        self.receiver = None;
+        self.running = false;
+        self.cancelled = true;
     }
 
     fn clear(&mut self) {
@@ -202,9 +213,7 @@ impl DiagnosticsDialog {
         self.poll_events();
 
         let mut open = true;
-        let mut close_clicked = false;
-        let mut start_clicked = false;
-        let mut stop_clicked = false;
+        let mut toggle_clicked = false;
         let mut clear_clicked = false;
         let have_results = !self.entries.is_empty();
 
@@ -248,24 +257,12 @@ impl DiagnosticsDialog {
                 ui.weak(tr("多个端口用逗号分隔，端口范围用 - 连接，例如：22,80,443,8000-8010"));
                 ui.add_space(2.0);
 
-                ui.horizontal(|ui| {
-                    if dialog_button(ui, tr("开始探测"), true, !self.running).clicked() {
-                        start_clicked = true;
-                    }
-                    if dialog_button(ui, tr("停止"), false, self.running).clicked() {
-                        stop_clicked = true;
-                    }
-                    if dialog_button(
-                        ui,
-                        tr("清空结果"),
-                        false,
-                        !self.running && (have_results || self.error.is_some()),
-                    )
-                    .clicked()
-                    {
-                        clear_clicked = true;
-                    }
-                    if self.running {
+                if let Some(error) = self.error.as_deref() {
+                    ui.colored_label(egui::Color32::from_rgb(230, 105, 105), error);
+                }
+
+                if self.running && self.total > 0 {
+                    ui.horizontal(|ui| {
                         ui.spinner();
                         ui.label(tf(
                             "已探测 {done}/{total}",
@@ -274,14 +271,7 @@ impl DiagnosticsDialog {
                                 ("total", self.total.to_string()),
                             ],
                         ));
-                    }
-                });
-
-                if let Some(error) = self.error.as_deref() {
-                    ui.colored_label(egui::Color32::from_rgb(230, 105, 105), error);
-                }
-
-                if self.running && self.total > 0 {
+                    });
                     let fraction = self.completed as f32 / self.total as f32;
                     ui.add(
                         egui::ProgressBar::new(fraction.clamp(0.0, 1.0))
@@ -393,24 +383,40 @@ impl DiagnosticsDialog {
                 }
 
                 dialog_footer(ui, |ui| {
-                    if dialog_button(ui, tr("关闭"), true, true).clicked() {
-                        close_clicked = true;
+                    let toggle_label = if self.running {
+                        tr("停止")
+                    } else {
+                        tr("开始")
+                    };
+                    if dialog_button(ui, toggle_label, !self.running, true).clicked() {
+                        toggle_clicked = true;
+                    }
+                    if dialog_button(
+                        ui,
+                        tr("清空结果"),
+                        false,
+                        !self.running && (have_results || self.error.is_some()),
+                    )
+                    .clicked()
+                    {
+                        clear_clicked = true;
                     }
                 });
             });
 
-        if close_clicked || !open {
+        if !open {
             self.stop();
             return false;
-        }
-        if stop_clicked {
-            self.stop();
         }
         if clear_clicked {
             self.clear();
         }
-        if start_clicked {
-            self.start(ctx, runtime);
+        if toggle_clicked {
+            if self.running {
+                self.stop();
+            } else {
+                self.start(ctx, runtime);
+            }
         }
         true
     }
@@ -729,5 +735,15 @@ mod tests {
         assert_eq!(statuses.get(&open_port), Some(&PortStatus::Open));
         assert_eq!(statuses.get(&closed_port), Some(&PortStatus::Closed));
         drop(listener);
+    }
+
+    #[test]
+    fn stop_returns_button_state_to_idle_immediately() {
+        let mut dialog = DiagnosticsDialog::new();
+        dialog.running = true;
+        dialog.stop();
+        assert!(!dialog.running);
+        assert!(dialog.cancelled);
+        assert!(dialog.receiver.is_none());
     }
 }

@@ -268,6 +268,7 @@ fn table(zh: &str) -> Option<(&'static str, &'static str)> {
         "超时 (ms)" => Some(("逾時 (ms)", "Timeout (ms)")),
         "多个端口用逗号分隔，端口范围用 - 连接，例如：22,80,443,8000-8010" => Some(("多個連接埠以逗號分隔，連接埠範圍以 - 連接，例如：22,80,443,8000-8010", "Separate multiple ports with commas and port ranges with a hyphen, e.g. 22,80,443,8000-8010")),
         "开始探测" => Some(("開始探查", "Start probe")),
+        "开始" => Some(("開始", "Start")),
         "停止" => Some(("停止", "Stop")),
         "清空结果" => Some(("清除結果", "Clear results")),
         "已探测 {done}/{total}" => Some(("已探查 {done}/{total}", "Probed {done}/{total}")),
