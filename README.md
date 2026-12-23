@@ -76,6 +76,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 - Windows 便携版是单个 exe，不需要单独安装运行时。Windows 默认使用 DirectX 12 渲染；主渲染后端启动失败时，程序会在新进程中自动回退到 CPU 软件渲染（winit + egui + softbuffer）。也可在启动时显式添加 `--software`（或 `--renderer=software`，或设置 `XTSHELL_RENDERER=software`）直接使用 CPU 软件渲染；设置 `WGPU_BACKEND=gl` 仍可强制使用 GPU OpenGL 路径。启动失败时会弹出错误提示，详细信息写入数据目录下的 `xtshell.log`。
 - 无图形适配器的 Windows Server 2016 RDP 云主机 / 基本显示器环境，请使用 CPU 软件渲染模式；该模式不依赖 DirectX 12、Vulkan 或 OpenGL，适合纯终端与基本界面使用，内嵌 RDP 大画面帧率会受 CPU 性能限制。
 - Linux 包要求 **glibc ≥ 2.35**（Ubuntu 22.04+、Debian 12+、Fedora 36+ 等）；运行环境需有可用的 X11 或 Wayland 桌面会话。
+- 如需在 **麒麟 V10 / Ubuntu 20.04 等 glibc 2.31 系统**上安装，可在目标架构的 Linux/WSL 主机（已安装 Docker 与 Rust 工具链）执行 [build-linux-ubuntu2004.sh](apps/xtshell-desktop/scripts/build-linux-ubuntu2004.sh)：脚本拉取 Ubuntu 20.04 容器重新编译项目，并以 `glibc 2.31` 基线打包，生成的 `.deb` 依赖 `libc6 (>= 2.31)`。
 - macOS 包仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键选择「打开」。
 - 每个 Release 附带 `SHA256SUMS.txt`，可用于核对下载文件的 SHA-256。
 

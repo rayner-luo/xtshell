@@ -24,6 +24,20 @@ EventLoop，所以回退必须是进程级重启，不能在同一进程里再�
 字体图集与图标纹理、RDP 帧纹理更新、按需重绘；适用于终端、菜单、设置弹窗等界面。
 内嵌 RDP 等大画面场景在纯 CPU 下帧率受主机 CPU 性能限制。
 
+### Linux glibc 2.31 兼容构建（麒麟 V10 / Ubuntu 20.04）
+
+官方发布包在 Ubuntu 22.04 上构建，要求 glibc ≥ 2.35。需要兼容 glibc 2.31 的系统时，
+在目标架构的 Linux/WSL 主机上安装 Docker 和 Rust stable 后执行：
+
+```bash
+cd apps/xtshell-desktop
+bash scripts/build-linux-ubuntu2004.sh
+```
+
+脚本会构建 `scripts/ubuntu20.04.Dockerfile` 并在 Ubuntu 20.04 容器内重新编译
+`xtshell2`，使用 `GLIBC_MIN=2.31` 打包，产物输出到 `dist/`。`package-linux-native.sh`
+默认从构建环境探测 glibc 版本，也可用 `GLIBC_MIN` 环境变量显式指定最低版本。
+
 要求桌面会话（X11/Wayland/Windows）。Linux 使用系统 CJK 字体
 `/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf`，Windows 使用
 `C:\Windows\Fonts\simhei.ttf`；可用 `XTSHELL_CJK_FONT=/path/to/font.ttf` 覆盖。

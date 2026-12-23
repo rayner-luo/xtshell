@@ -7,17 +7,29 @@ cd "$(dirname "$0")/.."
 
 version="${1:-$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)}"
 machine="${2:-$(uname -m)}"
+glibc_min="${GLIBC_MIN:-}"
+if [ -z "$glibc_min" ]; then
+    glibc_min="$(getconf GNU_LIBC_VERSION 2>/dev/null | awk '{print $2}')"
+fi
+if [ -z "$glibc_min" ]; then
+    glibc_min="2.35"
+fi
+case "$glibc_min" in
+    [0-9]*.[0-9]*) ;;
+    *) echo "Invalid GLIBC_MIN: $glibc_min (expected major.minor)" >&2; exit 1 ;;
+esac
 case "$machine" in
     x86_64|amd64) deb_arch=amd64; rpm_arch=x86_64 ;;
     aarch64|arm64) deb_arch=arm64; rpm_arch=aarch64 ;;
     *) echo "Unsupported architecture: $machine" >&2; exit 1 ;;
 esac
 
-binary="target/release/xtshell2"
+binary="${CARGO_TARGET_DIR:-target}/release/xtshell2"
 if [ ! -x "$binary" ]; then
     echo "Missing $binary; run cargo build --release --bin xtshell2 first" >&2
     exit 1
 fi
+binary="$(cd "$(dirname "$binary")" && pwd)/$(basename "$binary")"
 
 outdir="dist"
 mkdir -p "$outdir"
@@ -41,7 +53,7 @@ Priority: optional
 Architecture: $deb_arch
 Maintainer: rayner-luo <rayner-luo@users.noreply.github.com>
 Installed-Size: $installed_size
-Depends: libc6 (>= 2.35), libgcc-s1
+Depends: libc6 (>= ${glibc_min}), libgcc-s1
 Description: xtshell 2.0 native terminal manager
  Native SSH/Telnet/Serial terminal manager built with egui.
 EOF
@@ -72,7 +84,7 @@ Native SSH/Telnet/Serial terminal manager built with egui.
 
 %install
 rm -rf %{buildroot}
-install -Dm755 "$PWD/$binary" %{buildroot}/usr/bin/xtshell2
+install -Dm755 "$binary" %{buildroot}/usr/bin/xtshell2
 install -Dm644 "$PWD/packaging/xtshell2.desktop" %{buildroot}/usr/share/applications/xtshell2.desktop
 install -Dm644 "$PWD/../../src-tauri/icons/icon.png" %{buildroot}/usr/share/icons/hicolor/256x256/apps/xtshell2.png
 install -Dm644 "$PWD/README.md" %{buildroot}/usr/share/doc/xtshell2/README.md
