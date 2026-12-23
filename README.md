@@ -2,12 +2,12 @@
 
 **SSH / Telnet / Serial / Local Shell / RDP 原生桌面终端与远程桌面管理工具。**
 
-xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或 Electron；终端控件基于 `alacritty_terminal`（Rust 版）。
+xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或 Electron；无可用图形适配器时支持切换 CPU 软件渲染；终端控件基于 `alacritty_terminal`（Rust 版）。
 连接协议、会话、档案、SFTP、ZMODEM 等能力集中在无 UI 依赖的 `xtshell-core` 中，由原生应用、终端控件和核心库分层实现。
 
 当前版本：**2.0.3** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
 
-> **版本选择**：Windows Server 2016 / 无可用图形适配器的 RDP 环境请使用 1.x 版本（Tauri + WebView2），最新版 [v1.3.3](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3)。2.0 使用 wgpu，需要可用的图形适配器。
+> **版本选择**：Windows Server 2016 / 仅有基本显示器的 RDP 云主机可使用 2.0 的 CPU 软件渲染模式（启动参数 `--software` 或环境变量 `XTSHELL_RENDERER=software`）；也可以使用 [1.x 版本](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3)（Tauri + WebView2）。
 
 ## 界面预览
 
@@ -73,8 +73,8 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 | RHEL / Fedora x64 | `xtshell-<version>-1.x86_64.rpm` | glibc ≥ 2.35 |
 | RHEL / Fedora arm64 | `xtshell-<version>-1.aarch64.rpm` | glibc ≥ 2.35 |
 
-- Windows 便携版是单个 exe，不需要单独安装运行时。Windows 默认使用 DirectX 12 渲染，DX12 启动失败时会自动尝试 OpenGL 回退；也可在 cmd/PowerShell 中设置 `WGPU_BACKEND=gl` 强制使用 OpenGL。启动失败时会弹出错误提示，详细信息写入数据目录下的 `xtshell.log`。
-- Windows Server 2016 的 RDP 会话通常没有可用的图形适配器，不在 2.0 支持范围内；此类环境请使用 [1.x 版本](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3)（Tauri + WebView2）。
+- Windows 便携版是单个 exe，不需要单独安装运行时。Windows 默认使用 DirectX 12 渲染；主渲染后端启动失败时，程序会在新进程中自动回退到 CPU 软件渲染（winit + egui + softbuffer）。也可在启动时显式添加 `--software`（或 `--renderer=software`，或设置 `XTSHELL_RENDERER=software`）直接使用 CPU 软件渲染；设置 `WGPU_BACKEND=gl` 仍可强制使用 GPU OpenGL 路径。启动失败时会弹出错误提示，详细信息写入数据目录下的 `xtshell.log`。
+- 无图形适配器的 Windows Server 2016 RDP 云主机 / 基本显示器环境，请使用 CPU 软件渲染模式；该模式不依赖 DirectX 12、Vulkan 或 OpenGL，适合纯终端与基本界面使用，内嵌 RDP 大画面帧率会受 CPU 性能限制。
 - Linux 包要求 **glibc ≥ 2.35**（Ubuntu 22.04+、Debian 12+、Fedora 36+ 等）；运行环境需有可用的 X11 或 Wayland 桌面会话。
 - macOS 包仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键选择「打开」。
 - 每个 Release 附带 `SHA256SUMS.txt`，可用于核对下载文件的 SHA-256。
@@ -100,6 +100,8 @@ xtshell 2.0 默认复用 1.0 的数据目录，已有会话档案、密钥和主
 ```bash
 cd apps/xtshell-desktop
 cargo run --release --bin xtshell2
+# 无 GPU / 基本显示器 / Windows Server 2016 RDP 环境
+cargo run --release --bin xtshell2 -- --software
 ```
 
 Linux 上构建需要以下系统依赖（Ubuntu 22.04/24.04）：

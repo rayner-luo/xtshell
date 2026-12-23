@@ -1,7 +1,9 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod app;
+mod cpu_renderer;
 mod mcp;
+mod software;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -85,6 +87,35 @@ fn primary_backends() -> Option<eframe::wgpu::Backends> {
     }
 }
 
+fn software_requested() -> bool {
+    let mut args = std::env::args().skip(1);
+    while let Some(argument) = args.next() {
+        match argument.as_str() {
+            "--software" | "--cpu" => return true,
+            "--renderer" => {
+                if let Some(value) = args.next() {
+                    if matches!(value.as_str(), "software" | "cpu" | "soft") {
+                        return true;
+                    }
+                }
+            }
+            _ => {
+                if let Some(value) = argument.strip_prefix("--renderer=") {
+                    if matches!(value, "software" | "cpu" | "soft") {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    std::env::var("XTSHELL_RENDERER").is_ok_and(|value| {
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "software" | "cpu" | "soft"
+        )
+    })
+}
+
 fn run_native(backends: Option<eframe::wgpu::Backends>) -> Result<(), String> {
     let title = std::env::var("XTSHELL_TITLE").unwrap_or_else(|_| "xtshell 2.0".to_string());
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -127,35 +158,42 @@ fn main() -> Result<(), String> {
         eprintln!("{info}");
     }));
 
+    if software_requested() {
+        xtshell_core::applog::info("使用 CPU 软件渲染模式启动");
+        return match software::run_software() {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                xtshell_core::applog::error(&format!("软件渲染启动失败: {error}"));
+                let log_path = xtshell_core::applog::path()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                show_startup_error(&format!(
+                    "xtshell 软件渲染启动失败。\n\n{error}\n\n详细信息已写入：\n{log_path}"
+                ));
+                Err(error)
+            }
+        };
+    }
+
     let first = run_native(primary_backends());
     match first {
         Ok(()) => Ok(()),
         Err(first_err) => {
             xtshell_core::applog::error(&format!("主渲染后端启动失败: {first_err}"));
-            #[cfg(target_os = "windows")]
-            if std::env::var_os("WGPU_BACKEND").is_none() {
-                xtshell_core::applog::info("尝试回退到 OpenGL (wgpu GL backend)");
-                match run_native(Some(eframe::wgpu::Backends::GL)) {
-                    Ok(()) => return Ok(()),
-                    Err(gl_err) => {
-                        xtshell_core::applog::error(&format!("OpenGL 回退启动失败: {gl_err}"));
-                        let log_path = xtshell_core::applog::path()
-                            .map(|path| path.display().to_string())
-                            .unwrap_or_default();
-                        show_startup_error(&format!(
-                            "xtshell 启动失败。\n\n主渲染后端（DirectX 12）: {first_err}\n回退后端（OpenGL）: {gl_err}\n\n详细信息已写入：\n{log_path}"
-                        ));
-                        return Err(gl_err);
-                    }
+            xtshell_core::applog::info("主渲染后端不可用，尝试在新进程中启动 CPU 软件渲染回退");
+            match software::relaunch_software() {
+                Ok(()) => Ok(()),
+                Err(fallback_err) => {
+                    xtshell_core::applog::error(&format!("软件渲染回退启动失败: {fallback_err}"));
+                    let log_path = xtshell_core::applog::path()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_default();
+                    show_startup_error(&format!(
+                        "xtshell 启动失败。\n\n主渲染后端: {first_err}\n软件渲染回退: {fallback_err}\n\n详细信息已写入：\n{log_path}"
+                    ));
+                    Err(fallback_err)
                 }
             }
-            let log_path = xtshell_core::applog::path()
-                .map(|path| path.display().to_string())
-                .unwrap_or_default();
-            show_startup_error(&format!(
-                "xtshell 启动失败。\n\n{first_err}\n\n详细信息已写入：\n{log_path}"
-            ));
-            Err(first_err)
         }
     }
 }

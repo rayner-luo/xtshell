@@ -1045,7 +1045,11 @@ impl Tab {
 
 impl XtShellApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let loaded_terminal_fonts = install_fonts(&cc.egui_ctx);
+        Self::new_with_context(&cc.egui_ctx)
+    }
+
+    pub(crate) fn new_with_context(egui_ctx: &egui::Context) -> Self {
+        let loaded_terminal_fonts = install_fonts(egui_ctx);
 
         let data_dir = app_data_dir();
         if let Err(err) = std::fs::create_dir_all(&data_dir) {
@@ -1055,12 +1059,12 @@ impl XtShellApp {
         settings.normalize();
         let language = Language::from_code(&settings.language);
         set_language(language);
-        cc.egui_ctx.set_visuals(if settings.theme == "dark" {
+        egui_ctx.set_visuals(if settings.theme == "dark" {
             egui::Visuals::dark()
         } else {
             egui::Visuals::light()
         });
-        configure_style(&cc.egui_ctx);
+        configure_style(&egui_ctx);
         xtshell_core::applog::init(&data_dir);
         log::info!("2.0 数据目录: {}", data_dir.display());
 
@@ -1073,7 +1077,7 @@ impl XtShellApp {
         let (event_tx, event_rx) = tokio::sync::mpsc::unbounded_channel::<CoreEvent>();
         let (rdp_cert_tx, rdp_cert_rx) = mpsc::channel::<RdpCertPrompt>();
         let sink: Arc<dyn EventSink> = Arc::new(EguiEventSink {
-            ctx: cc.egui_ctx.clone(),
+            ctx: egui_ctx.clone(),
             tx: event_tx.clone(),
         });
         let core = Arc::new(CoreRuntime::new(sink, data_dir.clone()));
@@ -1172,7 +1176,7 @@ impl XtShellApp {
             req_tx,
             event_tx,
             event_rx,
-            ctx: cc.egui_ctx.clone(),
+            ctx: egui_ctx.clone(),
             tabs: Vec::new(),
             active: 0,
             tab_scroll_x: 0.0,
@@ -1198,7 +1202,7 @@ impl XtShellApp {
                 local_shell: settings.local_shell.clone(),
                 local_shell_args: settings.local_shell_args.clone(),
             },
-            toolbar_icons: ToolbarIcons::load(&cc.egui_ctx),
+            toolbar_icons: ToolbarIcons::load(&egui_ctx),
             loaded_terminal_fonts,
             app_theme: settings.theme.clone(),
             language,
@@ -1225,11 +1229,11 @@ impl XtShellApp {
             rdp_cert_prompts: Vec::new(),
             rdp_cert_active: None,
         };
-        app.add_local_tab(&cc.egui_ctx);
+        app.add_local_tab(&egui_ctx);
         // 2.0 自动化/调试 hook: pre-launch a saved profile when set.
         if let Ok(profile_id) = std::env::var("XTSHELL_PROFILE_ID") {
             if !profile_id.trim().is_empty() {
-                app.add_profile_tab(&cc.egui_ctx, profile_id, tr("档案会话").to_string());
+                app.add_profile_tab(&egui_ctx, profile_id, tr("档案会话").to_string());
             }
         }
         // 2.0 自动化/调试 hook: open the profile/new-session forms for UI checks.
@@ -1292,7 +1296,7 @@ impl XtShellApp {
             form.port = port.to_string();
             form.username = username;
             form.password = password;
-            app.submit_connect_form(&cc.egui_ctx, form);
+            app.submit_connect_form(&egui_ctx, form);
         }
         app
     }
@@ -1340,6 +1344,12 @@ impl XtShellApp {
 
 impl eframe::App for XtShellApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.show_ui(ui);
+    }
+}
+
+impl XtShellApp {
+    pub(crate) fn show_ui(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.bridge_clipboard_shortcuts(&ctx);
         self.drain_events();

@@ -10,7 +10,19 @@ POC 阶段已验证的功能已整体提升为本目录的 2.0 应用，后续�
 ```bash
 cd apps/xtshell-desktop
 cargo run --bin xtshell2
+
+# 强制 CPU 软件渲染（无 GPU / Windows Server 2016 基本显示器 RDP 环境）
+cargo run --bin xtshell2 -- --software
 ```
+
+默认使用 `eframe + wgpu` 的 GPU 渲染路径。若 GPU 渲染器初始化失败（例如只有基本显示器的
+Windows Server 2016 云主机 / RDP 会话），`main()` 会通过新的子进程自动回退到 CPU 软件渲染
+（winit + egui-winit + 自研 egui mesh CPU 光栅器 + softbuffer）；winit 每个进程只允许创建一个
+EventLoop，所以回退必须是进程级重启，不能在同一进程里再次创建 eframe/winit 事件循环。
+
+软件渲染不依赖 DirectX 12、Vulkan 或 OpenGL，支持纯色/纹理矩形快路径、裁剪、alpha 混合、
+字体图集与图标纹理、RDP 帧纹理更新、按需重绘；适用于终端、菜单、设置弹窗等界面。
+内嵌 RDP 等大画面场景在纯 CPU 下帧率受主机 CPU 性能限制。
 
 要求桌面会话（X11/Wayland/Windows）。Linux 使用系统 CJK 字体
 `/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf`，Windows 使用
@@ -31,11 +43,16 @@ cargo run --bin xtshell2
 - `XTSHELL_OPEN_DIALOG=font|encoding|appearance|defaults|about|mcp|log|network|new` 启动时打开对应对话框。
 - `XTSHELL_PROFILE_FORM=1` / `XTSHELL_NEW_SESSION_FORM=1` 启动时打开档案表单。
 - `XTSHELL_MCP_PORT=<port>` 覆盖 MCP 监听端口（默认 9567）。
+- `XTSHELL_RENDERER=software` 或启动参数 `--software` / `--renderer=software` 强制使用 CPU 软件渲染。
 
 ## Current status
 
 当前已在 2.0 上验证/实现:
 
+- CPU 软件渲染回退（`dev_rdp`）：winit + egui-winit + CPU 光栅器 + softbuffer，支持
+  `--software` / `XTSHELL_RENDERER=software` 直接启动；GPU 初始化失败时自动以新进程回退。
+  已在 Xvfb 下验证窗口启动、鼠标/键盘输入、诊断弹窗探测结果绘制；代码同时通过 Linux/Windows
+  CPU 目标编译检查。
 - SFTP 文件浏览窗口空白区域支持右键菜单：列表条目下方未使用区域分配整宽透明交互区，右键弹出与目录相同的「上传文件… / 新建目录」菜单；空目录时点击「空目录」文字或下方空白处均可弹出；点击/右键空白会清除当前行选中。
 - 右侧会话标签栏左右两端新增 ‹ / › 箭头按钮：标签总宽度超过可见区域时可左右滚动 220px 查看隐藏标签；右侧箭头相对面板右缘内缩 6px；无内容可滚时按钮禁用；新建/切换/关闭标签时自动把当前活动标签滚入可见区域（滚动条隐藏，鼠标滚轮由 ScrollArea 支持）。
 - 左侧 SFTP 标签点击逻辑：只有当前选中会话为 SSH 时才可点击；点击后切换到 SFTP 面板并按当前会话建立/复用 SFTP 连接（若已有 SFTP 面板属于其他会话则按当前会话重新连接）。
