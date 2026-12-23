@@ -340,7 +340,11 @@ fn build_config(
         .with_desktop_height(height)
         .with_connection_timeout(Duration::from_secs(20))
         .with_server_pointer(true)
-        .with_pointer_software_rendering(true)
+        // Keep the server cursor as pointer update events instead of baking it
+        // into the framebuffer. The desktop app already displays the local OS
+        // cursor over the RDP surface; compositing the remote cursor as well
+        // produces two visible pointers and a lagging ghost/trail effect.
+        .with_pointer_software_rendering(false)
         // Legacy bitmap updates first: works on every platform and every RDP server
         // without requiring H.264/OpenH264 or a GPU EGFX path.
         .with_graphics_pipeline(false);
@@ -577,8 +581,9 @@ impl RdpSession {
                                 wake();
                                 break;
                             }
-                            // Pointer is composited into the framebuffer by
-                            // pointer_software_rendering; other optional channels are ignored.
+                            // The local OS cursor is shown by the desktop host.
+                            // Server pointer updates stay separate so they are not
+                            // baked into the framebuffer as a second cursor.
                             _ => {}
                         }
                     }
