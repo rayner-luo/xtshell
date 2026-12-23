@@ -19,3 +19,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     rpm \
     && rm -rf /var/lib/apt/lists/*
 
+# Cross toolchain used by scripts/build-linux-ubuntu2004-arm64.sh. The actual
+# glibc 2.31 target libraries come from Ubuntu 20.04's libc6-dev-arm64-cross.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross \
+    && rm -rf /var/lib/apt/lists/*

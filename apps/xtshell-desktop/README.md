@@ -38,6 +38,18 @@ bash scripts/build-linux-ubuntu2004.sh
 `xtshell2`，使用 `GLIBC_MIN=2.31` 打包，产物输出到 `dist/`。`package-linux-native.sh`
 默认从构建环境探测 glibc 版本，也可用 `GLIBC_MIN` 环境变量显式指定最低版本。
 
+如果当前 WSL/主机是 x86_64、但目标麒麟 V10 是 ARM64（鲲鹏），可直接交叉编译：
+
+```bash
+cd apps/xtshell-desktop
+bash scripts/build-linux-ubuntu2004-arm64.sh
+```
+
+脚本会自动安装 Rust `aarch64-unknown-linux-gnu` target，并在 Ubuntu 20.04 容器中通过
+`gcc-aarch64-linux-gnu` 与 Ubuntu 20.04 的 `libc6-dev-arm64-cross`（glibc 2.31 sysroot）编译，
+输出 `dist/xtshell_2.0.4_arm64.deb`（`Architecture: arm64`，依赖 `libc6 (>= 2.31)`）和
+`dist/xtshell-2.0.4-1.aarch64.rpm`。
+
 要求桌面会话（X11/Wayland/Windows）。Linux 使用系统 CJK 字体
 `/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf`，Windows 使用
 `C:\Windows\Fonts\simhei.ttf`；可用 `XTSHELL_CJK_FONT=/path/to/font.ttf` 覆盖。

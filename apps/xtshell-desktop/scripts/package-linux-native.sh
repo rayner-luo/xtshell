@@ -24,7 +24,11 @@ case "$machine" in
     *) echo "Unsupported architecture: $machine" >&2; exit 1 ;;
 esac
 
-binary="${CARGO_TARGET_DIR:-target}/release/xtshell2"
+target_dir="${CARGO_TARGET_DIR:-target}"
+if [ -n "${TARGET_TRIPLE:-${CARGO_BUILD_TARGET:-}}" ]; then
+    target_dir="$target_dir/${TARGET_TRIPLE:-${CARGO_BUILD_TARGET:-}}"
+fi
+binary="$target_dir/release/xtshell2"
 if [ ! -x "$binary" ]; then
     echo "Missing $binary; run cargo build --release --bin xtshell2 first" >&2
     exit 1
@@ -76,7 +80,6 @@ Version: $version
 Release: 1
 Summary: xtshell 2.0 native terminal manager
 License: MIT
-BuildArch: $rpm_arch
 AutoReqProv: no
 
 %description
@@ -97,7 +100,7 @@ install -Dm644 "$PWD/../../LICENSE" %{buildroot}/usr/share/doc/xtshell2/LICENSE
 /usr/share/doc/xtshell2/README.md
 /usr/share/doc/xtshell2/LICENSE
 EOF
-rpmbuild --define "_topdir $rpm_top" -bb "$spec" >/dev/null
+rpmbuild --define "_topdir $rpm_top" --target "$rpm_arch" -bb "$spec" >/dev/null
 rpm_file=$(find "$rpm_top/RPMS" -maxdepth 2 -name '*.rpm' -print -quit)
 if [ -z "$rpm_file" ]; then echo 'rpmbuild did not produce an rpm' >&2; exit 1; fi
 rpm_out="xtshell-${version}-1.${rpm_arch}.rpm"

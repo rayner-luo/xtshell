@@ -77,6 +77,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 - 无图形适配器的 Windows Server 2016 RDP 云主机 / 基本显示器环境，请使用 CPU 软件渲染模式；该模式不依赖 DirectX 12、Vulkan 或 OpenGL，适合纯终端与基本界面使用，内嵌 RDP 大画面帧率会受 CPU 性能限制。
 - Linux 包要求 **glibc ≥ 2.35**（Ubuntu 22.04+、Debian 12+、Fedora 36+ 等）；运行环境需有可用的 X11 或 Wayland 桌面会话。
 - 如需在 **麒麟 V10 / Ubuntu 20.04 等 glibc 2.31 系统**上安装，可在目标架构的 Linux/WSL 主机（已安装 Docker 与 Rust 工具链）执行 [build-linux-ubuntu2004.sh](apps/xtshell-desktop/scripts/build-linux-ubuntu2004.sh)：脚本拉取 Ubuntu 20.04 容器重新编译项目，并以 `glibc 2.31` 基线打包，生成的 `.deb` 依赖 `libc6 (>= 2.31)`。
+- 在 **x86_64 WSL/主机上交叉编译 ARM64（鲲鹏）麒麟 V10 兼容包**，执行 [build-linux-ubuntu2004-arm64.sh](apps/xtshell-desktop/scripts/build-linux-ubuntu2004-arm64.sh)：脚本使用 Ubuntu 20.04 容器内的 `aarch64-linux-gnu` 交叉工具链与 glibc 2.31 sysroot，生成 `arm64` 的 `.deb` 和 `aarch64` 的 `.rpm`。
 - macOS 包仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键选择「打开」。
 - 每个 Release 附带 `SHA256SUMS.txt`，可用于核对下载文件的 SHA-256。
 
