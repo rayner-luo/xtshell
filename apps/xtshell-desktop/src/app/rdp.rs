@@ -16,6 +16,19 @@ pub(super) struct RdpTab {
     pressed_buttons: [bool; 3],
 }
 
+fn rdp_focus_filter() -> egui::EventFilter {
+    // The RDP desktop owns Tab, arrow keys and Escape while focused.
+    // Without this filter egui treats an arrow press as focus navigation,
+    // moving focus out of the RDP surface (e.g. to the toolbar/sidebar)
+    // instead of sending the key to the remote session.
+    egui::EventFilter {
+        tab: true,
+        horizontal_arrows: true,
+        vertical_arrows: true,
+        escape: true,
+    }
+}
+
 impl RdpTab {
     pub(super) fn connect(
         ctx: &egui::Context,
@@ -210,6 +223,11 @@ impl RdpTab {
             response.request_focus();
         }
         let has_focus = response.has_focus();
+        if has_focus {
+            ui.memory_mut(|memory| {
+                memory.set_focus_lock_filter(response.id, rdp_focus_filter());
+            });
+        }
         if self.focused && !has_focus {
             self.session.release_all_input();
             self.pressed_buttons = [false; 3];
@@ -659,5 +677,68 @@ impl XtShellApp {
             log::info!("RDP certificate decision accept={accept}");
             ctx.request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod focus_filter_tests {
+    use super::*;
+
+    fn focus_after_right_arrow(lock: bool) -> (egui::Id, egui::Id, Option<egui::Id>) {
+        let ctx = egui::Context::default();
+        let mut first = None;
+        let mut second = None;
+        for frame in 0..3 {
+            let events = if frame == 2 {
+                vec![egui::Event::Key {
+                    key: egui::Key::ArrowRight,
+                    physical_key: Some(egui::Key::ArrowRight),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }]
+            } else {
+                Vec::new()
+            };
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(raw, |ui| {
+                ui.horizontal(|ui| {
+                    let a = ui.button("first");
+                    let b = ui.button("second");
+                    if first.is_none() {
+                        a.request_focus();
+                        first = Some(a.id);
+                        second = Some(b.id);
+                    }
+                    if lock && ui.memory(|memory| memory.has_focus(a.id)) {
+                        ui.memory_mut(|memory| {
+                            memory.set_focus_lock_filter(a.id, rdp_focus_filter());
+                        });
+                    }
+                });
+            });
+            output.textures_delta.clear();
+        }
+        (first.unwrap(), second.unwrap(), ctx.memory(|memory| memory.focused()))
+    }
+
+    #[test]
+    fn right_arrow_does_not_move_focus_out_of_rdp() {
+        let (_first, second, unlocked_focus) = focus_after_right_arrow(false);
+        assert_eq!(unlocked_focus, Some(second), "arrow key should navigate when unlocked");
+
+        let (first, _second, locked_focus) = focus_after_right_arrow(true);
+        assert_eq!(
+            locked_focus,
+            Some(first),
+            "RDP must keep focus so the arrow key reaches the remote desktop"
+        );
     }
 }
