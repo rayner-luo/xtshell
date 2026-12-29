@@ -5,6 +5,70 @@ use super::theme::{dialog_button, dialog_footer};
 
 const RAIL_WIDTH: f32 = 44.0;
 const RAIL_TAB_HEIGHT: f32 = 92.0;
+const SIDEBAR_MIN_WIDTH: f32 = 96.0;
+const SIDEBAR_RESIZE_HANDLE_HALF_WIDTH: f32 = 6.0;
+
+fn sidebar_width_from_drag(pointer_x: f32, grab_offset: f32, max_width: f32) -> f32 {
+    let max_width = max_width.max(SIDEBAR_MIN_WIDTH);
+    (pointer_x + grab_offset).clamp(SIDEBAR_MIN_WIDTH, max_width)
+}
+
+/// Invisible, topmost drag strip for resizing the expanded sidebar.
+///
+/// egui's built-in Panel resize handle is only a few pixels wide and its
+/// interaction is registered before the terminal/central panel contents. On
+/// macOS (and when a terminal tab is active) the terminal's input area can win
+/// hit-testing on the right half of that handle, so only dragging the left
+/// side works. Keeping an explicit overlay above the background layer makes
+/// the whole strip reliably draggable on every platform.
+fn sidebar_resize_handle(
+    ctx: &egui::Context,
+    panel_rect: egui::Rect,
+    max_width: f32,
+    sidebar_width: &mut f32,
+) {
+    let right = panel_rect.right();
+    let handle_rect = egui::Rect::from_min_max(
+        egui::pos2(right - SIDEBAR_RESIZE_HANDLE_HALF_WIDTH, panel_rect.top()),
+        egui::pos2(right + SIDEBAR_RESIZE_HANDLE_HALF_WIDTH, panel_rect.bottom()),
+    );
+    let offset_id = egui::Id::unique("xtshell-sidebar-resize-handle-offset");
+    let response = egui::Area::new(egui::Id::unique("xtshell-sidebar-resize-handle"))
+        .order(egui::Order::Middle)
+        .fixed_pos(handle_rect.min)
+        .constrain(false)
+        .movable(false)
+        .interactable(true)
+        .show(ctx, |ui| ui.allocate_rect(handle_rect, egui::Sense::drag()))
+        .inner;
+
+    if response.hovered() || response.dragged() {
+        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+    }
+    if response.drag_started() {
+        let press_origin = ctx.input(|input| input.pointer.press_origin());
+        if let Some(origin) = press_origin.or_else(|| response.interact_pointer_pos()) {
+            ctx.data_mut(|data| {
+                data.insert_temp(offset_id, *sidebar_width - origin.x);
+            });
+        }
+    }
+    if response.dragged() {
+        if let Some(pointer) = response.interact_pointer_pos() {
+            let grab_offset = ctx
+                .data(|data| data.get_temp::<f32>(offset_id))
+                .unwrap_or(*sidebar_width - pointer.x);
+            let new_width = sidebar_width_from_drag(pointer.x, grab_offset, max_width);
+            if (new_width - *sidebar_width).abs() > 0.01 {
+                *sidebar_width = new_width;
+                ctx.request_repaint();
+            }
+        }
+    }
+    if response.drag_stopped() {
+        ctx.data_mut(|data| data.remove_temp::<f32>(offset_id));
+    }
+}
 
 /// Persistent vertical sidebar rail tab: icon over vertically stacked text.
 fn sidebar_rail_tab(
@@ -281,9 +345,10 @@ impl XtShellApp {
                 }
             });
         if !sidebar_collapsed {
+        let max_sidebar_width = ui.available_width().max(SIDEBAR_MIN_WIDTH);
         let expanded_panel = egui::Panel::left("poc-sidebar")
-            .resizable(true)
-            .default_size(self.sidebar_width)
+            .resizable(false)
+            .exact_size(self.sidebar_width.clamp(SIDEBAR_MIN_WIDTH, max_sidebar_width))
             .frame(
                 egui::Frame::side_top_panel(ui.style())
                     .inner_margin(egui::Margin::same(8)),
@@ -388,6 +453,12 @@ impl XtShellApp {
                 }
             });
         self.sidebar_width = expanded_panel.response.rect.width();
+        sidebar_resize_handle(
+            ctx,
+            expanded_panel.response.rect,
+            max_sidebar_width,
+            &mut self.sidebar_width,
+        );
         }
         self.sidebar_edit = sidebar_edit;
         self.expanded_folders = expanded;
@@ -477,6 +548,20 @@ impl XtShellApp {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod sidebar_resize_tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_drag_width_is_clamped_and_preserves_grab_offset() {
+        assert_eq!(sidebar_width_from_drag(300.0, 0.0, 800.0), 300.0);
+        assert_eq!(sidebar_width_from_drag(300.0, 20.0, 800.0), 320.0);
+        assert_eq!(sidebar_width_from_drag(20.0, 0.0, 800.0), SIDEBAR_MIN_WIDTH);
+        assert_eq!(sidebar_width_from_drag(1000.0, 0.0, 800.0), 800.0);
+        assert_eq!(sidebar_width_from_drag(1000.0, 0.0, 50.0), SIDEBAR_MIN_WIDTH);
     }
 }
 
