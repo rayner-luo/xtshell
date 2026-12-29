@@ -18,6 +18,14 @@ case "$glibc_min" in
     [0-9]*.[0-9]*) ;;
     *) echo "Invalid GLIBC_MIN: $glibc_min (expected major.minor)" >&2; exit 1 ;;
 esac
+flavor="${PACKAGE_FLAVOR:-}"
+flavor_suffix=""
+if [ -n "$flavor" ]; then
+    case "$flavor" in
+        *[!A-Za-z0-9._-]*) echo "Invalid PACKAGE_FLAVOR: $flavor" >&2; exit 1 ;;
+    esac
+    flavor_suffix="-${flavor}"
+fi
 case "$machine" in
     x86_64|amd64) deb_arch=amd64; rpm_arch=x86_64 ;;
     aarch64|arm64) deb_arch=arm64; rpm_arch=aarch64 ;;
@@ -62,7 +70,7 @@ Description: xtshell 2.0 native terminal manager
  Native SSH/Telnet/Serial terminal manager built with egui.
 EOF
 if ! command -v dpkg-deb >/dev/null 2>&1; then echo 'dpkg-deb is required' >&2; exit 1; fi
-deb_file="xtshell_${version}_${deb_arch}.deb"
+deb_file="xtshell_${version}${flavor_suffix}_${deb_arch}.deb"
 dpkg-deb --root-owner-group --build "$deb_root" "$outdir/$deb_file" >/dev/null
 echo "Packaged: $outdir/$deb_file"
 
@@ -103,6 +111,6 @@ EOF
 rpmbuild --define "_topdir $rpm_top" --target "$rpm_arch" -bb "$spec" >/dev/null
 rpm_file=$(find "$rpm_top/RPMS" -maxdepth 2 -name '*.rpm' -print -quit)
 if [ -z "$rpm_file" ]; then echo 'rpmbuild did not produce an rpm' >&2; exit 1; fi
-rpm_out="xtshell-${version}-1.${rpm_arch}.rpm"
+rpm_out="xtshell-${version}${flavor_suffix}-1.${rpm_arch}.rpm"
 cp -f "$rpm_file" "$outdir/$rpm_out"
 echo "Packaged: $outdir/$rpm_out"

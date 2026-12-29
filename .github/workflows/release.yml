@@ -1,7 +1,8 @@
 name: Release
 
 # 推送 v2.* 标签：构建 xtshell 2.0（egui 原生桌面版）的
-# Windows x64、Linux x64/arm64、macOS x64/arm64 便携包，并发布到 GitHub Release。
+# Windows x64、Linux x64/arm64、macOS x64/arm64 便携包，以及 Ubuntu 20.04
+# 容器的 openKylin（glibc 2.31）兼容包，并发布到 GitHub Release。
 on:
   push:
     tags:
@@ -119,6 +120,50 @@ jobs:
             apps/xtshell-desktop/dist/xtshell-*.rpm
           if-no-files-found: error
 
+  build-linux-openkylin:
+    # Build the glibc 2.31 compatibility packages in Ubuntu 20.04 Docker
+    # containers. The ARM64 package is cross-compiled on the x86_64 runner.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            arch: amd64
+            script: scripts/build-linux-ubuntu2004.sh
+          - runner: ubuntu-22.04
+            arch: arm64
+            script: scripts/build-linux-ubuntu2004-arm64.sh
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: 校验版本号
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/xtshell-desktop/Cargo.toml | head -1)
+          echo "xtshell 2.0 desktop version: $VERSION"
+          if [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Cargo.toml 版本 v$VERSION 与触发标签 ${GITHUB_REF_NAME} 不一致"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: 构建 openKylin glibc 2.31 兼容包
+        working-directory: apps/xtshell-desktop
+        run: bash ${{ matrix.script }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-openkylin-${{ matrix.arch }}-packages
+          path: |
+            apps/xtshell-desktop/dist/xtshell_*openKylin*.deb
+            apps/xtshell-desktop/dist/xtshell-*openKylin*.rpm
+          if-no-files-found: error
+
   build-macos:
     # Build both macOS targets on the available standard Intel runner. macOS
     # arm64 hosted runners can sit in capacity queues for a long time (or fail
@@ -225,7 +270,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build-windows, build-linux, build-macos]
+    needs: [build-windows, build-linux, build-linux-openkylin, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -264,11 +309,9 @@ jobs:
 
           ### 修复与改进
 
-          - 新增 CPU 软件渲染回退路径（winit + egui-winit + CPU 光栅器 + softbuffer），支持 --software / XTSHELL_RENDERER=software；GPU 初始化失败时自动在新进程中回退，可在仅有基本显示器的 Windows Server 2016 RDP 云主机运行。
-          - 修复 RDP 远端指针被合成进帧缓冲导致的双鼠标指针与拖影问题，改为仅显示本地系统指针。
-          - 修复终端 Ctrl+X 被剪贴板桥接拦截导致 Linux nano 无法退出的问题，原始 Ctrl+X/C/V 按键直达终端。
-          - 修复终端多行复制带入网格行尾填充空格的问题，正确保留换行并处理自动软换行。
-          - 端点诊断弹窗调整：开始/停止单按钮切换、清空按钮置底、固定高度结果面板与溢出滚动条、目标地址和目标端口输入框等宽，结果面板始终显示。
+          - 修复 macOS 等平台上左侧栏边界无法向右拉伸的问题：改用独立的顶层拖拽条，避免终端区域抢占边界输入；同时支持向左收窄和宽度范围限制。
+          - 修复连接 RDP 桌面后，在远端编辑文字时方向键失灵/焦点跑到 RDP 桌面外的问题：RDP 聚焦时锁定方向键、Tab 和 Escape，不再被界面焦点导航吞掉。
+          - 新增 glibc 2.31 兼容包并统一使用 openKylin 命名：xtshell-${VERSION}-openKylin_amd64.deb、xtshell-${VERSION}-openKylin_arm64.deb，由 Ubuntu 20.04 容器编译，适用于麒麟 V10 / openKylin 等 glibc 2.31 系统；同时提供 openKylin 命名的 RPM。
 
           ### 下载
 
@@ -281,8 +324,11 @@ jobs:
           | Linux arm64（Debian/Ubuntu） | xtshell_${VERSION}_arm64.deb | glibc >= 2.35 |
           | Linux x64（RHEL/Fedora） | xtshell-${VERSION}-1.x86_64.rpm | glibc >= 2.35 |
           | Linux arm64（RHEL/Fedora） | xtshell-${VERSION}-1.aarch64.rpm | glibc >= 2.35 |
+          | openKylin / 麒麟 V10 x64（glibc 2.31） | xtshell_${VERSION}-openKylin_amd64.deb | 依赖 libc6 >= 2.31 |
+          | openKylin / 麒麟 V10 arm64（glibc 2.31） | xtshell_${VERSION}-openKylin_arm64.deb | 依赖 libc6 >= 2.31 |
 
-          Windows 便携 exe 使用 UPX --best --lzma 压缩。Linux 安装在 Ubuntu 22.04 上构建（glibc >= 2.35）。
+          Windows 便携 exe 使用 UPX --best --lzma 压缩。标准 Linux 包在 Ubuntu 22.04 上构建（glibc >= 2.35）。
+          openKylin 兼容包在 Ubuntu 20.04 容器中构建（glibc 2.31），另附 xtshell-${VERSION}-openKylin-1.x86_64.rpm 和 xtshell-${VERSION}-openKylin-1.aarch64.rpm。
           macOS 安装在 macOS 15 Intel runner 上交叉构建并仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键 -> 打开；将 DMG 中的 app 拖入 Applications 后同样处理。
           各文件 SHA-256 见 SHA256SUMS.txt。
           EOF

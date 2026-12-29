@@ -38,6 +38,7 @@ docker run --rm --network host \
     -e RUSTUP_HOME="$host_rustup_home" \
     -e CARGO_TARGET_DIR=/xtshell-target \
     -e GLIBC_MIN=2.31 \
+    -e PACKAGE_FLAVOR=openKylin \
     -e HTTP_PROXY -e HTTPS_PROXY -e NO_PROXY \
     -e http_proxy -e https_proxy -e no_proxy \
     -v "$host_cargo_home:$host_cargo_home" \
@@ -50,4 +51,3 @@ docker run --rm --network host \
 
 echo "Built glibc 2.31 Linux packages:"
 ls -lh dist/xtshell_*.deb dist/xtshell-*.rpm
-

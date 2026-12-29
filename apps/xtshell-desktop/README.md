@@ -47,8 +47,11 @@ bash scripts/build-linux-ubuntu2004-arm64.sh
 
 脚本会自动安装 Rust `aarch64-unknown-linux-gnu` target，并在 Ubuntu 20.04 容器中通过
 `gcc-aarch64-linux-gnu` 与 Ubuntu 20.04 的 `libc6-dev-arm64-cross`（glibc 2.31 sysroot）编译，
-输出 `dist/xtshell_2.0.4_arm64.deb`（`Architecture: arm64`，依赖 `libc6 (>= 2.31)`）和
-`dist/xtshell-2.0.4-1.aarch64.rpm`。
+产物默认带有 `openKylin` 标识，例如 `dist/xtshell_2.0.5-openKylin_arm64.deb`
+（`Architecture: arm64`，依赖 `libc6 (>= 2.31)`）和
+`dist/xtshell-2.0.5-openKylin-1.aarch64.rpm`；x86_64 脚本对应输出
+`dist/xtshell_2.0.5-openKylin_amd64.deb` 和
+`dist/xtshell-2.0.5-openKylin-1.x86_64.rpm`。
 
 要求桌面会话（X11/Wayland/Windows）。Linux 使用系统 CJK 字体
 `/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf`，Windows 使用
