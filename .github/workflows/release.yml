@@ -217,6 +217,7 @@ jobs:
           - SSH 新建/编辑会话的转发标签页新增 X11 转发：勾选后请求 x11-req，客户端会将服务器 x11 通道桥接到本机 X Server。
           - 修复 macOS 等平台上左侧栏边界无法向右拉伸的问题：改用独立的顶层拖拽条，避免终端区域抢占边界输入。
           - 修复连接 RDP 桌面后，在编辑文字时方向键失灵/焦点跑到 RDP 桌面外的问题：RDP 聚焦时锁定方向键、Tab 和 Escape。
+          - Linux 包改为本地 Docker（Ubuntu 20.04）构建，统一 glibc >= 2.31 基线和标准命名，不再单独发布 openKylin 版本；GitHub Actions 只构建 Windows/macOS。
 
           ### 下载
 

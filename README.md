@@ -5,7 +5,7 @@
 xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或 Electron；无可用图形适配器时支持切换 CPU 软件渲染；终端控件基于 `alacritty_terminal`（Rust 版）。
 连接协议、会话、档案、SFTP、ZMODEM 等能力集中在无 UI 依赖的 `xtshell-core` 中，由原生应用、终端控件和核心库分层实现。
 
-当前版本：**2.0.5** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
+当前版本：**2.1.0** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
 
 > **版本选择**：Windows Server 2016 / 仅有基本显示器的 RDP 云主机可使用 2.0 的 CPU 软件渲染模式（启动参数 `--software` 或环境变量 `XTSHELL_RENDERER=software`）；也可以使用 [1.x 版本](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3)（Tauri + WebView2）。
 
@@ -13,7 +13,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 ![xtshell 1.3.2 主界面](docs/screenshots/main.png)
 
-*左侧目录树与 2.0.5 一致，会话、SFTP 和收起按钮集中在左侧竖栏。*
+*左侧目录树与 2.1.0 一致，会话、SFTP 和收起按钮集中在左侧竖栏。*
 
 ## 功能
 
@@ -62,7 +62,7 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 
 ## 下载与安装
 
-最新版本：**2.0.5**。文件可从 [Releases 页面](https://github.com/rayner-luo/xtshell/releases/latest) 下载，各文件命名如下（`<version>` 为版本号）：
+最新版本：**2.1.0**。文件可从 [Releases 页面](https://github.com/rayner-luo/xtshell/releases/latest) 下载，各文件命名如下（`<version>` 为版本号）：
 
 | 平台 | 文件 | 说明 |
 | --- | --- | --- |
@@ -135,8 +135,8 @@ cargo test
 推送 `v2.*` 格式的标签会触发 [Release](.github/workflows/release.yml) 工作流：构建 Windows x64 与 macOS x64/arm64 产物，完成后自动创建或更新 GitHub Release，并上传工作流产物与 `SHA256SUMS.txt`。**GitHub Actions 不再构建 Linux 版本**：Linux 包在本地用 Docker（Ubuntu 20.04，glibc ≥ 2.31）通过 `apps/xtshell-desktop/scripts/build-linux-docker.sh` 构建后手动上传到对应 Release。
 
 ```bash
-git tag -a v2.0.5 -m 'Release v2.0.5'
-git push origin v2.0.5
+git tag -a v2.1.0 -m 'Release v2.1.0'
+git push origin v2.1.0
 ```
 
 Windows 交叉构建、脚本打包和发布产物命名的细节见 [2.0 应用开发文档](apps/xtshell-desktop/README.md)。
@@ -155,7 +155,7 @@ docs/                     设计文档与截图
 
 2.0 应用源码位于 `apps/xtshell-desktop/src/app/`，按功能拆分为菜单、侧栏、终端、对话框、SFTP、设置、主题等模块；详细架构与已实现功能清单见 [应用开发文档](apps/xtshell-desktop/README.md)。
 
-## 最近更新（2.0.5）
+## 最近更新（2.1.0）
 
 - 修复 macOS 等平台上左侧栏边界无法向右拉伸的问题：改用独立的顶层拖拽条，避免终端区域抢占边界输入；同时支持向左收窄和宽度范围限制。
 - 修复连接 RDP 桌面后，在远端编辑文字时方向键失灵/焦点跑到 RDP 桌面外的问题：RDP 聚焦时锁定方向键、Tab 和 Escape，不再被界面焦点导航吞掉。
@@ -163,6 +163,7 @@ docs/                     设计文档与截图
 - 设置 → 默认新增终端滚动条开关，可显示或隐藏终端右侧滚动条。
 - SSH 新建会话的转发标签页新增 X11 转发；需要本机运行 X Server 并设置 DISPLAY。
 - Linux 构建流程改为本地 Docker（Ubuntu 20.04）构建，统一 glibc ≥ 2.31 基线和标准文件名，不再单独发布 openKylin 版本；GitHub Actions 仅构建 Windows/macOS。
+- 版本号升级为 2.1.0。
 
 更多变更与历史版本见 [Releases](https://github.com/rayner-luo/xtshell/releases)。
 
