@@ -45,7 +45,6 @@ docker run --rm --network host \
     -e CARGO_TARGET_DIR=/xtshell-target \
     -e TARGET_TRIPLE="$target" \
     -e GLIBC_MIN=2.31 \
-    -e PACKAGE_FLAVOR=openKylin \
     -e VERSION="$version" \
     -e AWS_LC_SYS_PREBUILT_NASM=0 \
     -e CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \

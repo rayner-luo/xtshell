@@ -69,18 +69,15 @@ xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或
 | Windows 10/11 x64 | `xtshell-<version>-win64-upx.exe` | UPX 便携版，免安装 |
 | macOS 12+ Apple Silicon | `xtshell_<version>_aarch64.dmg` | DMG，ad-hoc 签名，未公证 |
 | macOS 12+ Intel | `xtshell_<version>_x64.dmg` | DMG，ad-hoc 签名，未公证 |
-| Ubuntu / Debian x64 | `xtshell_<version>_amd64.deb` | 适用于 Ubuntu 22.04 及更新的 glibc 兼容系统 |
-| Ubuntu / Debian arm64 | `xtshell_<version>_arm64.deb` | 适用于 Ubuntu 22.04 及更新的 glibc 兼容系统 |
-| RHEL / Fedora x64 | `xtshell-<version>-1.x86_64.rpm` | glibc ≥ 2.35 |
-| RHEL / Fedora arm64 | `xtshell-<version>-1.aarch64.rpm` | glibc ≥ 2.35 |
-| openKylin / 麒麟 V10 x64（glibc 2.31） | `xtshell_<version>-openKylin_amd64.deb` | Ubuntu 20.04 容器编译，依赖 `libc6 (>= 2.31)` |
-| openKylin / 麒麟 V10 arm64（glibc 2.31） | `xtshell_<version>-openKylin_arm64.deb` | Ubuntu 20.04 容器交叉编译，依赖 `libc6 (>= 2.31)` |
+| Ubuntu / Debian x64 | `xtshell_<version>_amd64.deb` | 本地 Docker（Ubuntu 20.04）构建，glibc ≥ 2.31 |
+| Ubuntu / Debian arm64 | `xtshell_<version>_arm64.deb` | 本地 Docker（Ubuntu 20.04）构建，glibc ≥ 2.31 |
+| RHEL / Fedora x64 | `xtshell-<version>-1.x86_64.rpm` | 本地 Docker（Ubuntu 20.04）构建，glibc ≥ 2.31 |
+| RHEL / Fedora arm64 | `xtshell-<version>-1.aarch64.rpm` | 本地 Docker（Ubuntu 20.04）构建，glibc ≥ 2.31 |
 
 - Windows 便携版是单个 exe，不需要单独安装运行时。Windows 默认使用 DirectX 12 渲染；主渲染后端启动失败时，程序会在新进程中自动回退到 CPU 软件渲染（winit + egui + softbuffer）。也可在启动时显式添加 `--software`（或 `--renderer=software`，或设置 `XTSHELL_RENDERER=software`）直接使用 CPU 软件渲染；设置 `WGPU_BACKEND=gl` 仍可强制使用 GPU OpenGL 路径。启动失败时会弹出错误提示，详细信息写入数据目录下的 `xtshell.log`。
 - 无图形适配器的 Windows Server 2016 RDP 云主机 / 基本显示器环境，请使用 CPU 软件渲染模式；该模式不依赖 DirectX 12、Vulkan 或 OpenGL，适合纯终端与基本界面使用，内嵌 RDP 大画面帧率会受 CPU 性能限制。
-- Linux 包要求 **glibc ≥ 2.35**（Ubuntu 22.04+、Debian 12+、Fedora 36+ 等）；运行环境需有可用的 X11 或 Wayland 桌面会话。
-- 如需在 **麒麟 V10 / openKylin / Ubuntu 20.04 等 glibc 2.31 系统**上安装，请使用 **openKylin** 命名的兼容包（同时提供 `xtshell-<version>-openKylin-1.x86_64.rpm` / `xtshell-<version>-openKylin-1.aarch64.rpm`）。它由 Ubuntu 20.04 容器重新编译，生成的 `.deb` 依赖 `libc6 (>= 2.31)`，不会与标准 glibc ≥ 2.35 包混淆。
-- 本地重新生成兼容包：x86_64 执行 [build-linux-ubuntu2004.sh](apps/xtshell-desktop/scripts/build-linux-ubuntu2004.sh)；在 x86_64 WSL/主机上交叉编译 ARM64（鲲鹏）执行 [build-linux-ubuntu2004-arm64.sh](apps/xtshell-desktop/scripts/build-linux-ubuntu2004-arm64.sh)。脚本使用 Ubuntu 20.04 容器（ARM64 使用 `aarch64-linux-gnu` 交叉工具链与 glibc 2.31 sysroot），产物输出到 `apps/xtshell-desktop/dist/`。
+- Linux 包统一要求 **glibc ≥ 2.31**（适用于 Ubuntu 20.04+、Debian 11+、麒麟 V10、openKylin、RHEL/Fedora 9+ 等），运行环境需有可用的 X11 或 Wayland 桌面会话。所有 Linux 包使用标准命名，不再发布单独的 openKylin 版本。
+- Linux 包由本地 Docker（Ubuntu 20.04）构建，GitHub Actions 只构建 Windows 与 macOS。x86_64 Linux/WSL 主机执行 `cd apps/xtshell-desktop && bash scripts/build-linux-docker.sh` 会同时生成 amd64 与 arm64 的 `.deb`/`.rpm`（分别由 [build-linux-ubuntu2004.sh](apps/xtshell-desktop/scripts/build-linux-ubuntu2004.sh) 与交叉编译脚本 [build-linux-ubuntu2004-arm64.sh](apps/xtshell-desktop/scripts/build-linux-ubuntu2004-arm64.sh) 完成）；ARM64 主机执行同一入口脚本生成原生 arm64 包。产物输出到 `apps/xtshell-desktop/dist/`。
 - macOS 包仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键选择「打开」。
 - 每个 Release 附带 `SHA256SUMS.txt`，可用于核对下载文件的 SHA-256。
 
@@ -135,7 +132,7 @@ cargo test
 
 ### 发布新版本
 
-推送 `v2.*` 格式的标签会触发 [Release](.github/workflows/release.yml) 工作流：依次构建 Windows x64、Linux x64/arm64、macOS x64/arm64 的产物，所有构建任务完成后自动创建或更新 GitHub Release，并生成 `SHA256SUMS.txt`。标签版本必须与 `apps/xtshell-desktop/Cargo.toml` 中的 `version` 一致。
+推送 `v2.*` 格式的标签会触发 [Release](.github/workflows/release.yml) 工作流：构建 Windows x64 与 macOS x64/arm64 产物，完成后自动创建或更新 GitHub Release，并上传工作流产物与 `SHA256SUMS.txt`。**GitHub Actions 不再构建 Linux 版本**：Linux 包在本地用 Docker（Ubuntu 20.04，glibc ≥ 2.31）通过 `apps/xtshell-desktop/scripts/build-linux-docker.sh` 构建后手动上传到对应 Release。
 
 ```bash
 git tag -a v2.0.5 -m 'Release v2.0.5'
@@ -162,8 +159,10 @@ docs/                     设计文档与截图
 
 - 修复 macOS 等平台上左侧栏边界无法向右拉伸的问题：改用独立的顶层拖拽条，避免终端区域抢占边界输入；同时支持向左收窄和宽度范围限制。
 - 修复连接 RDP 桌面后，在远端编辑文字时方向键失灵/焦点跑到 RDP 桌面外的问题：RDP 聚焦时锁定方向键、Tab 和 Escape，不再被界面焦点导航吞掉。
-- 新增 glibc 2.31 兼容包并统一使用 openKylin 命名：`xtshell_2.0.5-openKylin_amd64.deb`、`xtshell_2.0.5-openKylin_arm64.deb`（另有同名 openKylin RPM），由 Ubuntu 20.04 容器编译，适用于麒麟 V10 / openKylin 等 glibc 2.31 系统。
-- 版本号升级为 2.0.5；标准 Linux 包仍要求 glibc ≥ 2.35。
+- 设置菜单宽度与其它菜单统一，“默认”菜单项图标尺寸与“主题/语言”一致。
+- 设置 → 默认新增终端滚动条开关，可显示或隐藏终端右侧滚动条。
+- SSH 新建会话的转发标签页新增 X11 转发；需要本机运行 X Server 并设置 DISPLAY。
+- Linux 构建流程改为本地 Docker（Ubuntu 20.04）构建，统一 glibc ≥ 2.31 基线和标准文件名，不再单独发布 openKylin 版本；GitHub Actions 仅构建 Windows/macOS。
 
 更多变更与历史版本见 [Releases](https://github.com/rayner-luo/xtshell/releases)。
 

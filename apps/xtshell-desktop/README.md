@@ -24,34 +24,26 @@ EventLoop，所以回退必须是进程级重启，不能在同一进程里再�
 字体图集与图标纹理、RDP 帧纹理更新、按需重绘；适用于终端、菜单、设置弹窗等界面。
 内嵌 RDP 等大画面场景在纯 CPU 下帧率受主机 CPU 性能限制。
 
-### Linux glibc 2.31 兼容构建（麒麟 V10 / Ubuntu 20.04）
+### Linux 本地 Docker 构建（glibc 2.31 基线）
 
-官方发布包在 Ubuntu 22.04 上构建，要求 glibc ≥ 2.35。需要兼容 glibc 2.31 的系统时，
-在目标架构的 Linux/WSL 主机上安装 Docker 和 Rust stable 后执行：
-
-```bash
-cd apps/xtshell-desktop
-bash scripts/build-linux-ubuntu2004.sh
-```
-
-脚本会构建 `scripts/ubuntu20.04.Dockerfile` 并在 Ubuntu 20.04 容器内重新编译
-`xtshell2`，使用 `GLIBC_MIN=2.31` 打包，产物输出到 `dist/`。`package-linux-native.sh`
-默认从构建环境探测 glibc 版本，也可用 `GLIBC_MIN` 环境变量显式指定最低版本。
-
-如果当前 WSL/主机是 x86_64、但目标麒麟 V10 是 ARM64（鲲鹏），可直接交叉编译：
+Linux 包不在 GitHub Actions 构建，统一在本地 Docker 的 **Ubuntu 20.04** 容器中编译，
+所有架构都使用 **glibc 2.31** 最低依赖和标准文件名（不再有单独的 openKylin 版本）。
+在 Linux/WSL 主机安装 Docker 和 Rust stable 后执行：
 
 ```bash
 cd apps/xtshell-desktop
-bash scripts/build-linux-ubuntu2004-arm64.sh
+bash scripts/build-linux-docker.sh
 ```
 
-脚本会自动安装 Rust `aarch64-unknown-linux-gnu` target，并在 Ubuntu 20.04 容器中通过
-`gcc-aarch64-linux-gnu` 与 Ubuntu 20.04 的 `libc6-dev-arm64-cross`（glibc 2.31 sysroot）编译，
-产物默认带有 `openKylin` 标识，例如 `dist/xtshell_2.0.5-openKylin_arm64.deb`
-（`Architecture: arm64`，依赖 `libc6 (>= 2.31)`）和
-`dist/xtshell-2.0.5-openKylin-1.aarch64.rpm`；x86_64 脚本对应输出
-`dist/xtshell_2.0.5-openKylin_amd64.deb` 和
-`dist/xtshell-2.0.5-openKylin-1.x86_64.rpm`。
+x86_64 主机会依次构建原生 amd64 包和交叉编译的 arm64 包，输出：
+`dist/xtshell_<version>_amd64.deb`、`dist/xtshell_<version>_arm64.deb`、
+`dist/xtshell-<version>-1.x86_64.rpm`、`dist/xtshell-<version>-1.aarch64.rpm`；
+ARM64 主机执行同一脚本生成原生 arm64 包。单独架构构建仍可使用
+`scripts/build-linux-ubuntu2004.sh` / `scripts/build-linux-ubuntu2004-arm64.sh`。
+
+`package-linux-native.sh` 默认基线下限为 `GLIBC_MIN=2.31`（.deb 声明
+`libc6 (>= 2.31)`，RPM 声明 `glibc >= 2.31`），构建完成后把 `dist/` 中的标准命名包
+手动上传到对应 GitHub Release。
 
 要求桌面会话（X11/Wayland/Windows）。Linux 使用系统 CJK 字体
 `/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf`，Windows 使用
@@ -200,13 +192,14 @@ bash scripts/build-linux-ubuntu2004-arm64.sh
   提供 `scripts/package-linux.sh`（release 二进制 + 图标 + `xtshell2.desktop` + README/LICENSE 打成
   `dist/xtshell2-<version>-linux-<arch>.tar.gz`）与 `scripts/package-windows.sh`（cargo-xwin 交叉构建后
   打便携包，有 zip 用 zip，否则 tar.gz），桌面入口模板在 `packaging/xtshell2.desktop`。
-  GitHub Release 由 `.github/workflows/release.yml` 负责：推送 `v2.*` 标签后，发布与 1.0 同命名方式的产物：
-  Windows x64（`xtshell-<ver>-win64-upx.exe`，`upx --best --lzma` 便携 exe）、macOS x86_64/arm64
-  （`xtshell_<ver>_<arch>.dmg`，arch 为 `x64` / `aarch64`）、Linux x86_64/arm64
-  （`xtshell_<ver>_<deb_arch>.deb` 与 `xtshell-<ver>-1.<rpm_arch>.rpm`，由 `scripts/package-linux-native.sh`
-  生成，Ubuntu 22.04 上 glibc >= 2.35）。两个 macOS 目标均在 macos-15-intel runner 上构建
-  （arm64 交叉编译）。所有构建 job 完成后自动创建或更新 GitHub Release，清理旧命名资产并附加
-  `SHA256SUMS.txt`；不再附加 zip / tar 便携包。
+  GitHub Release 由 `.github/workflows/release.yml` 负责：推送 `v2.*` 标签后只构建
+  Windows x64（`xtshell-<ver>-win64-upx.exe`，`upx --best --lzma` 便携 exe）与
+  macOS x86_64/arm64（`xtshell_<ver>_<arch>.dmg`，arch 为 `x64` / `aarch64`，均在
+  macos-15-intel runner 上构建，arm64 交叉编译），完成后自动创建或更新 GitHub Release 并附加
+  `SHA256SUMS.txt`。**GitHub Actions 不构建 Linux 版本**：Linux x86_64/arm64 包由本地
+  `scripts/build-linux-docker.sh`（Ubuntu 20.04 容器）编译后手动上传，统一 glibc ≥ 2.31 基线和
+  标准文件名（`xtshell_<ver>_<deb_arch>.deb` / `xtshell-<ver>-1.<rpm_arch>.rpm`），不再有
+  openKylin 单独版本；工作流重跑时会保留已上传的 Linux 资产。
 - 1.0 数据迁移验证：将真实 1.0 的 `%APPDATA%\com.rayner.xtshell`（sessions.yaml/secret.key/known_hosts/
   zmodem）复制到临时目录后，以 `XTSHELL_DATA_DIR` 启动 2.0（Windows 截图验证）：1.0 的文件夹与
   会话档案全部正常加载显示；2.0 新设置保存在独立的 `settings.json`，不改动 1.0 数据。

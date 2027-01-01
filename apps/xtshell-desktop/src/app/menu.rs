@@ -475,6 +475,10 @@ impl XtShellApp {
                 });
                 ui.menu_button(tr("设置"), |ui| {
                     menu_popup_style(ui);
+                    // Keep the Settings dropdown the same width as the other
+                    // menu-bar dropdowns (their rows use MENU_ITEM_WIDTH).
+                    ui.set_min_width(MENU_ITEM_WIDTH);
+                    let menu_size = egui::vec2(MENU_ITEM_WIDTH, MENU_ITEM_HEIGHT);
                     let theme_icon = egui::Image::from_texture(
                         egui::load::SizedTexture::new(
                             toolbar_icons.theme.id(),
@@ -482,18 +486,24 @@ impl XtShellApp {
                         ),
                     )
                     .tint(toolbar_palette.icon_accent);
-                    ui.menu_button((theme_icon, tr("主题")), |ui| {
-                        menu_popup_style(ui);
-                        let dark = self.app_theme == "dark";
-                        if menu_row(ui, "", tr("深色"), "", true, dark, false) {
-                            app_action = Some(AppAction::ThemeDark);
-                            ui.close();
-                        }
-                        if menu_row(ui, "", tr("浅色"), "", true, !dark, false) {
-                            app_action = Some(AppAction::ThemeLight);
-                            ui.close();
-                        }
-                    });
+                    let theme_button = egui::Button::new((theme_icon, tr("主题")))
+                        .min_size(menu_size)
+                        .right_text(egui::containers::menu::SubMenuButton::arrow_atom(None));
+                    egui::containers::menu::SubMenuButton::from_button(theme_button).ui(
+                        ui,
+                        |ui| {
+                            menu_popup_style(ui);
+                            let dark = self.app_theme == "dark";
+                            if menu_row(ui, "", tr("深色"), "", true, dark, false) {
+                                app_action = Some(AppAction::ThemeDark);
+                                ui.close();
+                            }
+                            if menu_row(ui, "", tr("浅色"), "", true, !dark, false) {
+                                app_action = Some(AppAction::ThemeLight);
+                                ui.close();
+                            }
+                        },
+                    );
                     let language_icon = egui::Image::from_texture(
                         egui::load::SizedTexture::new(
                             toolbar_icons.language.id(),
@@ -501,49 +511,52 @@ impl XtShellApp {
                         ),
                     )
                     .tint(toolbar_palette.icon_accent);
-                    ui.menu_button((language_icon, tr("语言")), |ui| {
-                        menu_popup_style(ui);
-                        if menu_row(
-                            ui,
-                            "",
-                            tr("简体中文"),
-                            "",
-                            true,
-                            self.language == Language::ZhCn,
-                            false,
-                        ) {
-                            app_action = Some(AppAction::LanguageZhCn);
-                            ui.close();
-                        }
-                        if menu_row(
-                            ui,
-                            "",
-                            tr("繁體中文"),
-                            "",
-                            true,
-                            self.language == Language::ZhTw,
-                            false,
-                        ) {
-                            app_action = Some(AppAction::LanguageZhTw);
-                            ui.close();
-                        }
-                        if menu_row(
-                            ui,
-                            "",
-                            "English",
-                            "",
-                            true,
-                            self.language == Language::En,
-                            false,
-                        ) {
-                            app_action = Some(AppAction::LanguageEn);
-                            ui.close();
-                        }
-                    });
-                    // Use the same Button image atom as the 主题/语言 submenu rows
-                    // above. menu_icon_row has an extra 18px icon slot and draws a
-                    // 16px texture directly, which makes this row's icon visibly
-                    // larger and more indented than its two neighbours.
+                    let language_button = egui::Button::new((language_icon, tr("语言")))
+                        .min_size(menu_size)
+                        .right_text(egui::containers::menu::SubMenuButton::arrow_atom(None));
+                    egui::containers::menu::SubMenuButton::from_button(language_button).ui(
+                        ui,
+                        |ui| {
+                            menu_popup_style(ui);
+                            ui.set_min_width(MENU_ITEM_WIDTH);
+                            if menu_row(
+                                ui,
+                                "",
+                                tr("简体中文"),
+                                "",
+                                true,
+                                self.language == Language::ZhCn,
+                                false,
+                            ) {
+                                app_action = Some(AppAction::LanguageZhCn);
+                                ui.close();
+                            }
+                            if menu_row(
+                                ui,
+                                "",
+                                tr("繁體中文"),
+                                "",
+                                true,
+                                self.language == Language::ZhTw,
+                                false,
+                            ) {
+                                app_action = Some(AppAction::LanguageZhTw);
+                                ui.close();
+                            }
+                            if menu_row(
+                                ui,
+                                "",
+                                "English",
+                                "",
+                                true,
+                                self.language == Language::En,
+                                false,
+                            ) {
+                                app_action = Some(AppAction::LanguageEn);
+                                ui.close();
+                            }
+                        },
+                    );
                     let default_icon = egui::Image::from_texture(
                         egui::load::SizedTexture::new(
                             toolbar_icons.font.id(),
@@ -552,7 +565,10 @@ impl XtShellApp {
                     )
                     .tint(toolbar_palette.icon_accent);
                     if ui
-                        .add(egui::Button::new((default_icon, tr("默认"))))
+                        .add(
+                            egui::Button::new((default_icon, tr("默认")))
+                                .min_size(menu_size),
+                        )
                         .clicked()
                     {
                         app_action = Some(AppAction::DefaultSettings);

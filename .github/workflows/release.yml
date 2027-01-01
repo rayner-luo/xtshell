@@ -1,8 +1,8 @@
 name: Release
 
-# 推送 v2.* 标签：构建 xtshell 2.0（egui 原生桌面版）的
-# Windows x64、Linux x64/arm64、macOS x64/arm64 便携包，以及 Ubuntu 20.04
-# 容器的 openKylin（glibc 2.31）兼容包，并发布到 GitHub Release。
+# 推送 v2.* 标签：构建 xtshell 2.0（egui 原生桌面版）的 Windows x64 与
+# macOS x64/arm64 便携包，并发布到 GitHub Release。
+# Linux 包不在 GitHub 构建，由本地 Docker（Ubuntu 20.04，glibc 2.31）编译后上传。
 on:
   push:
     tags:
@@ -59,109 +59,6 @@ jobs:
           name: windows-x64-portable
           path: |
             apps/xtshell-desktop/dist/xtshell-*-win64-upx.exe
-          if-no-files-found: error
-
-  build-linux:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            arch: x86_64
-          - runner: ubuntu-22.04-arm
-            arch: aarch64
-    runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: apps/xtshell-desktop
-
-      - name: 安装 Linux 构建依赖
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential cmake pkg-config \
-            libssl-dev libudev-dev libwayland-dev libxkbcommon-dev \
-            libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shm0-dev \
-            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libfontconfig1-dev rpm
-          if [ "$(uname -m)" = "x86_64" ]; then
-            sudo apt-get install -y nasm
-          fi
-
-      - name: 校验版本号
-        run: |
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/xtshell-desktop/Cargo.toml | head -1)
-          echo "xtshell 2.0 desktop version: $VERSION"
-          if [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::Cargo.toml 版本 v$VERSION 与触发标签 ${GITHUB_REF_NAME} 不一致"
-            exit 1
-          fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-
-      - name: 构建并打包 Linux release
-        working-directory: apps/xtshell-desktop
-        run: bash scripts/package-linux.sh
-
-      - name: 打包 Linux .deb 和 .rpm
-        working-directory: apps/xtshell-desktop
-        run: bash scripts/package-linux-native.sh
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-${{ matrix.arch }}-packages
-          path: |
-            apps/xtshell-desktop/dist/xtshell_*.deb
-            apps/xtshell-desktop/dist/xtshell-*.rpm
-          if-no-files-found: error
-
-  build-linux-openkylin:
-    # Build the glibc 2.31 compatibility packages in Ubuntu 20.04 Docker
-    # containers. The ARM64 package is cross-compiled on the x86_64 runner.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-22.04
-            arch: amd64
-            script: scripts/build-linux-ubuntu2004.sh
-          - runner: ubuntu-22.04
-            arch: arm64
-            script: scripts/build-linux-ubuntu2004-arm64.sh
-    runs-on: ${{ matrix.runner }}
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: 校验版本号
-        run: |
-          VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' apps/xtshell-desktop/Cargo.toml | head -1)
-          echo "xtshell 2.0 desktop version: $VERSION"
-          if [ "v$VERSION" != "${GITHUB_REF_NAME}" ]; then
-            echo "::error::Cargo.toml 版本 v$VERSION 与触发标签 ${GITHUB_REF_NAME} 不一致"
-            exit 1
-          fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-
-      - name: 构建 openKylin glibc 2.31 兼容包
-        working-directory: apps/xtshell-desktop
-        run: bash ${{ matrix.script }}
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-openkylin-${{ matrix.arch }}-packages
-          path: |
-            apps/xtshell-desktop/dist/xtshell_*openKylin*.deb
-            apps/xtshell-desktop/dist/xtshell-*openKylin*.rpm
           if-no-files-found: error
 
   build-macos:
@@ -270,7 +167,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [build-windows, build-linux, build-linux-openkylin, build-macos]
+    needs: [build-windows, build-macos]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -294,10 +191,16 @@ jobs:
           if [ "$STATUS" = "200" ]; then
             for url in $(python3 -c 'import json,sys; [print(a["url"]) for a in json.load(sys.stdin).get("assets", [])]' < release.json); do
               name="${url##*/}"
-              if [ ! -f "release-assets/$name" ]; then
-                echo "Removing old asset: $name"
-                curl -fsS -X DELETE -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "$url" >/dev/null
-              fi
+              # Linux .deb/.rpm are built locally with Docker and uploaded separately;
+              # keep them (and any hand-maintained checksum file) when this workflow reruns.
+              case "$name" in
+                *-win64-upx.exe|*.dmg)
+                  if [ ! -f "release-assets/$name" ]; then
+                    echo "Removing old asset: $name"
+                    curl -fsS -X DELETE -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/vnd.github+json" "$url" >/dev/null
+                  fi
+                  ;;
+              esac
             done
           fi
 
@@ -309,9 +212,11 @@ jobs:
 
           ### 修复与改进
 
-          - 修复 macOS 等平台上左侧栏边界无法向右拉伸的问题：改用独立的顶层拖拽条，避免终端区域抢占边界输入；同时支持向左收窄和宽度范围限制。
-          - 修复连接 RDP 桌面后，在远端编辑文字时方向键失灵/焦点跑到 RDP 桌面外的问题：RDP 聚焦时锁定方向键、Tab 和 Escape，不再被界面焦点导航吞掉。
-          - 新增 glibc 2.31 兼容包并统一使用 openKylin 命名：xtshell-${VERSION}-openKylin_amd64.deb、xtshell-${VERSION}-openKylin_arm64.deb，由 Ubuntu 20.04 容器编译，适用于麒麟 V10 / openKylin 等 glibc 2.31 系统；同时提供 openKylin 命名的 RPM。
+          - 设置菜单的“默认”项改用与“主题/语言”一致的按钮图标尺寸，并将设置下拉菜单宽度统一为与其他菜单一致。
+          - 设置 → 默认新增终端滚动条开关：勾选后终端右侧显示可拖动滚动条，不勾选隐藏；设置保存到 settings.json。
+          - SSH 新建/编辑会话的转发标签页新增 X11 转发：勾选后请求 x11-req，客户端会将服务器 x11 通道桥接到本机 X Server。
+          - 修复 macOS 等平台上左侧栏边界无法向右拉伸的问题：改用独立的顶层拖拽条，避免终端区域抢占边界输入。
+          - 修复连接 RDP 桌面后，在编辑文字时方向键失灵/焦点跑到 RDP 桌面外的问题：RDP 聚焦时锁定方向键、Tab 和 Escape。
 
           ### 下载
 
@@ -320,17 +225,14 @@ jobs:
           | Windows 10/11 x64 | xtshell-${VERSION}-win64-upx.exe | UPX 便携 exe |
           | macOS 12+ Apple Silicon | xtshell_${VERSION}_aarch64.dmg | DMG，ad-hoc 签名 |
           | macOS 12+ Intel | xtshell_${VERSION}_x64.dmg | DMG，ad-hoc 签名 |
-          | Linux x64（Debian/Ubuntu） | xtshell_${VERSION}_amd64.deb | glibc >= 2.35 |
-          | Linux arm64（Debian/Ubuntu） | xtshell_${VERSION}_arm64.deb | glibc >= 2.35 |
-          | Linux x64（RHEL/Fedora） | xtshell-${VERSION}-1.x86_64.rpm | glibc >= 2.35 |
-          | Linux arm64（RHEL/Fedora） | xtshell-${VERSION}-1.aarch64.rpm | glibc >= 2.35 |
-          | openKylin / 麒麟 V10 x64（glibc 2.31） | xtshell_${VERSION}-openKylin_amd64.deb | 依赖 libc6 >= 2.31 |
-          | openKylin / 麒麟 V10 arm64（glibc 2.31） | xtshell_${VERSION}-openKylin_arm64.deb | 依赖 libc6 >= 2.31 |
+          | Linux x64（Debian/Ubuntu，本地构建） | xtshell_${VERSION}_amd64.deb | glibc >= 2.31 |
+          | Linux arm64（Debian/Ubuntu，本地构建） | xtshell_${VERSION}_arm64.deb | glibc >= 2.31 |
+          | Linux x64（RHEL/Fedora，本地构建） | xtshell-${VERSION}-1.x86_64.rpm | glibc >= 2.31 |
+          | Linux arm64（RHEL/Fedora，本地构建） | xtshell-${VERSION}-1.aarch64.rpm | glibc >= 2.31 |
 
-          Windows 便携 exe 使用 UPX --best --lzma 压缩。标准 Linux 包在 Ubuntu 22.04 上构建（glibc >= 2.35）。
-          openKylin 兼容包在 Ubuntu 20.04 容器中构建（glibc 2.31），另附 xtshell-${VERSION}-openKylin-1.x86_64.rpm 和 xtshell-${VERSION}-openKylin-1.aarch64.rpm。
+          Windows 便携 exe 使用 UPX --best --lzma 压缩。GitHub Actions 仅构建 Windows/macOS；Linux 版本使用本地 Docker（Ubuntu 20.04）构建后上传，统一要求 glibc >= 2.31。
           macOS 安装在 macOS 15 Intel runner 上交叉构建并仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键 -> 打开；将 DMG 中的 app 拖入 Applications 后同样处理。
-          各文件 SHA-256 见 SHA256SUMS.txt。
+          各文件 SHA-256 见 SHA256SUMS.txt（Linux 包上传后请将其 SHA-256 一并补入）。
           EOF
 
       - name: 创建或更新 GitHub Release
