@@ -259,6 +259,12 @@ impl XtShellApp {
                                     }
                                 });
                             ui.end_row();
+                            ui.label(tr("终端滚动条"));
+                            ui.checkbox(
+                                &mut dialog.show_terminal_scrollbar,
+                                tr("显示滚动条"),
+                            );
+                            ui.end_row();
                             ui.label("Shell");
                             ui.horizontal(|ui| {
                                 ui.add(

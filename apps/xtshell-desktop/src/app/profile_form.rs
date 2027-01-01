@@ -115,6 +115,10 @@ impl XtShellApp {
                                         .desired_width(70.0),
                                 );
                             });
+                            ui.horizontal(|ui| {
+                                ui.checkbox(&mut form.x11_forwarding, tr("X11 转发"));
+                            });
+                            ui.label(tr("勾选后允许远端 X11 程序将窗口转发到本机（需要本机运行 X Server 并设置 DISPLAY）。"));
                             ui.separator();
                             ui.horizontal(|ui| {
                                 ui.strong(tr("本地端口转发"));

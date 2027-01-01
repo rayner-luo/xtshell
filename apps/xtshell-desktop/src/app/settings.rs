@@ -11,6 +11,7 @@ impl XtShellApp {
             color_scheme: self.defaults.color_scheme.clone(),
             local_shell: self.defaults.local_shell.clone(),
             local_shell_args: self.defaults.local_shell_args.clone(),
+            show_terminal_scrollbar: self.defaults.show_terminal_scrollbar,
         };
         settings.save(&self.core.data_dir);
     }
@@ -97,6 +98,7 @@ impl XtShellApp {
             color_scheme: dialog.color_scheme.clone(),
             local_shell: shell,
             local_shell_args: shell_args,
+            show_terminal_scrollbar: dialog.show_terminal_scrollbar,
         };
         let encoding = self.defaults.encoding.clone();
         if let Some(index) = self.active_tab_index() {

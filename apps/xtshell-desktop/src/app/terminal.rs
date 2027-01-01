@@ -100,6 +100,7 @@ impl XtShellApp {
         let defaults_font = self.defaults.font_family.clone();
         let defaults_font_size = self.defaults.font_size;
         let defaults_color_scheme = self.defaults.color_scheme.clone();
+        let show_terminal_scrollbar = self.defaults.show_terminal_scrollbar;
         let loaded_terminal_fonts = self.loaded_terminal_fonts.clone();
         let mut select_tab: Option<usize> = None;
         let mut close_tab: Option<usize> = None;
@@ -295,7 +296,8 @@ impl XtShellApp {
                 let terminal = TerminalView::new(ui, &mut tab.backend)
                     .set_focus(false)
                     .set_font(font)
-                    .set_theme(theme);
+                    .set_theme(theme)
+                    .set_scrollbar_visible(show_terminal_scrollbar);
                 let response = ui.add(terminal);
                 let secondary_clicked = response.secondary_clicked();
                 let focus_requested = focus_terminal;

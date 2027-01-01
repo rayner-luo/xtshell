@@ -214,6 +214,7 @@ impl XtShellApp {
             shell_args: req.shell_args.clone(),
             forwards: req.forwards.clone(),
             socks5: req.socks5.clone(),
+            x11_forwarding: req.x11_forwarding,
             ..Default::default()
         };
         let session_id = self.rt.block_on(xtshell_core::connector::create_session(

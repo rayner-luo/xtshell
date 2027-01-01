@@ -137,6 +137,9 @@ pub struct ProfileSession {
     /// SSH 动态代理（SOCKS5）
     #[serde(default)]
     pub socks5: Option<Socks5Config>,
+    /// SSH X11 转发（启用后在会话通道请求 x11-req 并桥接 x11 通道）
+    #[serde(default)]
+    pub x11_forwarding: bool,
     /// RDP：重定向剪贴板（文本、图片；Windows/macOS 同时开启文件传输）
     #[serde(default = "default_true")]
     pub rdp_clipboard: bool,
@@ -192,6 +195,8 @@ pub struct ProfileSessionView {
     pub forwards: Vec<PortForward>,
     #[serde(default)]
     pub socks5: Option<Socks5Config>,
+    #[serde(default)]
+    pub x11_forwarding: bool,
     pub rdp_clipboard: bool,
     pub rdp_drives: Vec<String>,
     pub rdp_printers: bool,
@@ -255,6 +260,8 @@ pub struct SaveProfileRequest {
     pub forwards: Vec<PortForward>,
     #[serde(default)]
     pub socks5: Option<Socks5Config>,
+    #[serde(default)]
+    pub x11_forwarding: bool,
     #[serde(default = "default_true")]
     pub rdp_clipboard: bool,
     #[serde(default)]
@@ -339,6 +346,7 @@ impl ProfileStore {
             terminal_appearance: s.terminal_appearance.clone(),
             forwards: s.forwards.clone(),
             socks5: s.socks5.clone(),
+            x11_forwarding: s.x11_forwarding,
             rdp_clipboard: s.rdp_clipboard,
             rdp_drives: s.rdp_drives.clone(),
             rdp_printers: s.rdp_printers,
@@ -520,6 +528,7 @@ impl ProfileStore {
         } else {
             None
         };
+        let x11_forwarding = req.protocol == "ssh" && req.x11_forwarding;
         // 本地 Shell 只对 local 有意义；空串视作「系统默认」不落库
         let shell = if req.protocol == "local" {
             req.shell.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
@@ -570,6 +579,7 @@ impl ProfileStore {
             terminal_appearance: req.terminal_appearance,
             forwards,
             socks5,
+            x11_forwarding,
             rdp_clipboard,
             rdp_drives,
             rdp_printers,
@@ -659,6 +669,7 @@ impl ProfileStore {
             profile_id: Some(p.id.clone()),
             forwards: p.forwards.clone(),
             socks5: p.socks5.clone(),
+            x11_forwarding: p.x11_forwarding,
             rdp_clipboard: p.rdp_clipboard,
             rdp_drives: p.rdp_drives.clone(),
             rdp_printers: p.rdp_printers,
@@ -883,6 +894,33 @@ mod tests {
         .unwrap();
         assert!(s.file.sessions[0].shell.is_none());
         assert!(s.file.sessions[0].shell_args.is_none());
+    }
+
+    #[test]
+    fn x11_forwarding_persists_for_ssh_only() {
+        let mut s = store();
+        let id = s
+            .upsert_session(SaveProfileRequest {
+                name: "x11".into(),
+                protocol: "ssh".into(),
+                host: Some("h".into()),
+                x11_forwarding: true,
+                ..Default::default()
+            })
+            .unwrap();
+        assert!(s.file.sessions[0].x11_forwarding);
+        assert!(s.build_session_config(&id).unwrap().x11_forwarding);
+
+        s.upsert_session(SaveProfileRequest {
+            id: Some(id),
+            name: "not-ssh".into(),
+            protocol: "telnet".into(),
+            host: Some("h".into()),
+            x11_forwarding: true,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(!s.file.sessions[0].x11_forwarding);
     }
 
     #[test]

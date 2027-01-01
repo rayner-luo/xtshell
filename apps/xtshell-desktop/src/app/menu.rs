@@ -540,16 +540,21 @@ impl XtShellApp {
                             ui.close();
                         }
                     });
-                    if menu_icon_row(
-                        ui,
-                        &toolbar_icons.font,
-                        toolbar_palette.icon_accent,
-                        tr("默认"),
-                        "",
-                        true,
-                        false,
-                        false,
-                    ) {
+                    // Use the same Button image atom as the 主题/语言 submenu rows
+                    // above. menu_icon_row has an extra 18px icon slot and draws a
+                    // 16px texture directly, which makes this row's icon visibly
+                    // larger and more indented than its two neighbours.
+                    let default_icon = egui::Image::from_texture(
+                        egui::load::SizedTexture::new(
+                            toolbar_icons.font.id(),
+                            egui::vec2(16.0, 16.0),
+                        ),
+                    )
+                    .tint(toolbar_palette.icon_accent);
+                    if ui
+                        .add(egui::Button::new((default_icon, tr("默认"))))
+                        .clicked()
+                    {
                         app_action = Some(AppAction::DefaultSettings);
                         ui.close();
                     }
@@ -790,6 +795,7 @@ impl XtShellApp {
                         color_scheme: self.defaults.color_scheme.clone(),
                         local_shell: self.defaults.local_shell.clone(),
                         local_shell_args: self.defaults.local_shell_args.clone(),
+                        show_terminal_scrollbar: self.defaults.show_terminal_scrollbar,
                     });
                 }
                 AppAction::ThemeDark => {

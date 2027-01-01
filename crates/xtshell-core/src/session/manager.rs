@@ -44,6 +44,9 @@ pub struct SessionConfig {
     /// SSH 动态代理（SOCKS5，连接成功后启动监听）
     #[serde(default)]
     pub socks5: Option<crate::profile::Socks5Config>,
+    /// SSH X11 转发：在会话通道请求 x11-req 并接受服务器 x11 通道
+    #[serde(default)]
+    pub x11_forwarding: bool,
     /// RDP：重定向剪贴板（文本/图片；Windows/macOS 同时支持文件传输）
     #[serde(default)]
     pub rdp_clipboard: bool,

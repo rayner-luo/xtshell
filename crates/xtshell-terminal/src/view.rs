@@ -4,6 +4,7 @@ use alacritty_terminal::index::Point as TerminalGridPoint;
 use alacritty_terminal::term::cell;
 use alacritty_terminal::term::TermMode;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
+use alacritty_terminal::grid::{Dimensions, Grid};
 use egui::epaint::RectShape;
 use egui::Modifiers;
 use egui::MouseWheelUnit;
@@ -24,6 +25,9 @@ use crate::types::Size;
 
 const EGUI_TERM_WIDGET_ID_PREFIX: &str = "egui_term::instance::";
 const TERMINAL_PADDING: f32 = 5.0;
+const TERMINAL_SCROLLBAR_GUTTER: f32 = 8.0;
+const TERMINAL_SCROLLBAR_WIDTH: f32 = 4.0;
+const TERMINAL_SCROLLBAR_MIN_THUMB: f32 = 24.0;
 const CURSOR_BLINK_PERIOD: f64 = 1.0;
 const CURSOR_BLINK_ON: f64 = 0.5;
 
@@ -42,6 +46,8 @@ pub struct TerminalViewState {
     scroll_pixels: f32,
     current_mouse_position_on_grid: TerminalGridPoint,
     preedit: String,
+    scrollbar_dragging: bool,
+    scrollbar_grab_offset: f32,
     /// When the current cursor blink cycle started; reset on input/cursor move.
     cursor_blink_epoch: Option<f64>,
     /// Cursor position last seen, used to restart blinking after cursor moves.
@@ -56,6 +62,74 @@ pub struct TerminalView<'a> {
     font: TerminalFont,
     theme: TerminalTheme,
     bindings_layout: BindingsLayout,
+    show_scrollbar: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ScrollbarMetrics {
+    track: Rect,
+    thumb: Rect,
+    hit: Rect,
+    history: usize,
+    offset: usize,
+}
+
+fn scrollbar_metrics(panel_rect: Rect, grid: &Grid<cell::Cell>) -> Option<ScrollbarMetrics> {
+    let track_top = panel_rect.top() + TERMINAL_PADDING;
+    let track_bottom = panel_rect.bottom() - TERMINAL_PADDING;
+    let track_height = track_bottom - track_top;
+    if track_height <= 1.0 {
+        return None;
+    }
+    let track_right = panel_rect.right() - 2.0;
+    let track_left = track_right - TERMINAL_SCROLLBAR_WIDTH;
+    let track = Rect::from_min_max(
+        Pos2::new(track_left, track_top),
+        Pos2::new(track_right, track_bottom),
+    );
+    let screen_lines = grid.screen_lines().max(1);
+    let history = grid.history_size();
+    let total = (screen_lines + history).max(1);
+    let min_thumb = TERMINAL_SCROLLBAR_MIN_THUMB.min(track_height);
+    let thumb_height =
+        (track_height * screen_lines as f32 / total as f32).clamp(min_thumb, track_height);
+    let free = (track_height - thumb_height).max(0.0);
+    let offset = grid.display_offset().min(history);
+    let top_fraction = if history == 0 {
+        0.0
+    } else {
+        (history - offset) as f32 / history as f32
+    };
+    let thumb_top = track_top + free * top_fraction;
+    let thumb = Rect::from_min_size(
+        Pos2::new(track_left, thumb_top),
+        Vec2::new(TERMINAL_SCROLLBAR_WIDTH, thumb_height),
+    );
+    // Include a few points of slack on both sides so the thin bar is easy to grab.
+    let hit = Rect::from_min_max(
+        Pos2::new(track_left - 3.0, track_top),
+        Pos2::new(panel_rect.right() - 1.0, track_bottom),
+    );
+    Some(ScrollbarMetrics {
+        track,
+        thumb,
+        hit,
+        history,
+        offset,
+    })
+}
+
+fn scrollbar_target_offset(metrics: &ScrollbarMetrics, pointer_y: f32, grab_offset: f32) -> usize {
+    if metrics.history == 0 {
+        return 0;
+    }
+    let free = (metrics.track.height() - metrics.thumb.height()).max(0.0);
+    if free <= 0.0 {
+        return metrics.history;
+    }
+    let top = (pointer_y - grab_offset - metrics.track.top()) / free;
+    let fraction = 1.0 - top.clamp(0.0, 1.0);
+    (metrics.history as f32 * fraction).round() as usize
 }
 
 impl Widget for TerminalView<'_> {
@@ -92,6 +166,7 @@ impl<'a> TerminalView<'a> {
             font: TerminalFont::default(),
             theme: TerminalTheme::default(),
             bindings_layout: BindingsLayout::new(),
+            show_scrollbar: false,
         }
     }
 
@@ -110,6 +185,12 @@ impl<'a> TerminalView<'a> {
     #[inline]
     pub fn set_focus(mut self, has_focus: bool) -> Self {
         self.has_focus = has_focus;
+        self
+    }
+
+    /// Show or hide the vertical scrollbar on the right edge of the terminal.
+    pub fn set_scrollbar_visible(mut self, visible: bool) -> Self {
+        self.show_scrollbar = visible;
         self
     }
 
@@ -137,8 +218,12 @@ impl<'a> TerminalView<'a> {
     }
 
     fn resize(self, layout: &Response) -> Self {
+        let mut size = layout.rect.shrink(TERMINAL_PADDING).size();
+        if self.show_scrollbar {
+            size.x = (size.x - TERMINAL_SCROLLBAR_GUTTER).max(1.0);
+        }
         self.backend.process_command(BackendCommand::Resize(
-            Size::from(layout.rect.shrink(TERMINAL_PADDING).size()),
+            Size::from(size),
             self.font.font_measure(&layout.ctx),
         ));
 
@@ -146,45 +231,115 @@ impl<'a> TerminalView<'a> {
     }
 
     fn process_input(self, layout: &Response, state: &mut TerminalViewState) -> Self {
-        if !layout.has_focus() {
+        let has_focus = layout.has_focus();
+        if !has_focus {
             state.preedit.clear();
             state.cursor_blink_epoch = None;
-            return self;
+        } else {
+            // The terminal owns Tab, arrows and Escape while focused: otherwise egui
+            // moves keyboard focus between widgets/menus instead of sending the key
+            // to the shell (breaking Tab completion and terminal key sequences).
+            layout.ctx.memory_mut(|memory| {
+                memory.set_focus_lock_filter(
+                    layout.id,
+                    EventFilter {
+                        tab: true,
+                        horizontal_arrows: true,
+                        vertical_arrows: true,
+                        escape: true,
+                    },
+                );
+            });
         }
-        // The terminal owns Tab, arrows and Escape while focused: otherwise egui
-        // moves keyboard focus between widgets/menus instead of sending the key
-        // to the shell (breaking Tab completion and terminal key sequences).
-        layout.ctx.memory_mut(|memory| {
-            memory.set_focus_lock_filter(
-                layout.id,
-                EventFilter {
-                    tab: true,
-                    horizontal_arrows: true,
-                    vertical_arrows: true,
-                    escape: true,
-                },
-            );
-        });
         let pointer_inside = layout.contains_pointer();
+        let scrollbar = if self.show_scrollbar {
+            scrollbar_metrics(layout.rect, &self.backend.last_content().grid)
+        } else {
+            None
+        };
+        let mut scrollbar_offset = scrollbar.map(|metrics| metrics.offset);
 
         let modifiers = layout.ctx.input(|i| i.modifiers);
         let events = layout.ctx.input(|i| i.events.clone());
-        if events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::Text(_)
-                    | egui::Event::Key { .. }
-                    | egui::Event::Paste(_)
-                    | egui::Event::PointerButton { .. }
-                    | egui::Event::MouseWheel { .. }
-            )
-        }) {
+        if has_focus
+            && events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Text(_)
+                        | egui::Event::Key { .. }
+                        | egui::Event::Paste(_)
+                        | egui::Event::PointerButton { .. }
+                        | egui::Event::MouseWheel { .. }
+                )
+            })
+        {
             // Keep the cursor solid while the user is typing/clicking and start a
             // fresh blink cycle after the input handler has run.
             state.cursor_blink_epoch = Some(layout.ctx.input(|i| i.time));
         }
         for event in events {
             let mut input_actions = vec![];
+            let mut handled_by_scrollbar = false;
+            if let Some(metrics) = scrollbar.as_ref() {
+                match &event {
+                    egui::Event::PointerButton {
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        pos,
+                        ..
+                    } if metrics.hit.contains(*pos) => {
+                        state.scrollbar_dragging = true;
+                        state.is_dragged = false;
+                        state.scrollbar_grab_offset = if metrics.thumb.contains(*pos) {
+                            pos.y - metrics.thumb.top()
+                        } else {
+                            metrics.thumb.height() * 0.5
+                        };
+                        let target = scrollbar_target_offset(
+                            metrics,
+                            pos.y,
+                            state.scrollbar_grab_offset,
+                        );
+                        let delta = target as i32 - scrollbar_offset.unwrap_or(0) as i32;
+                        if delta != 0 {
+                            self.backend.process_command(BackendCommand::Scroll(delta));
+                            scrollbar_offset = Some(target);
+                        }
+                        if !has_focus {
+                            layout.request_focus();
+                        }
+                        handled_by_scrollbar = true;
+                    }
+                    egui::Event::PointerButton {
+                        button: PointerButton::Primary,
+                        pressed: false,
+                        ..
+                    } if state.scrollbar_dragging => {
+                        state.scrollbar_dragging = false;
+                        handled_by_scrollbar = true;
+                    }
+                    egui::Event::PointerMoved(pos) if state.scrollbar_dragging => {
+                        let target = scrollbar_target_offset(
+                            metrics,
+                            pos.y,
+                            state.scrollbar_grab_offset,
+                        );
+                        let delta = target as i32 - scrollbar_offset.unwrap_or(0) as i32;
+                        if delta != 0 {
+                            self.backend.process_command(BackendCommand::Scroll(delta));
+                            scrollbar_offset = Some(target);
+                        }
+                        handled_by_scrollbar = true;
+                    }
+                    _ => {}
+                }
+            }
+            if handled_by_scrollbar {
+                continue;
+            }
+            if !has_focus {
+                continue;
+            }
             let is_pointer_event = matches!(
                 event,
                 egui::Event::MouseWheel { .. }
@@ -250,6 +405,14 @@ impl<'a> TerminalView<'a> {
                         layout.ctx.copy_text(data);
                     }
                     InputAction::Ignore => {}
+                }
+            }
+        }
+
+        if let Some(metrics) = scrollbar.as_ref() {
+            if let Some(pointer) = layout.ctx.input(|i| i.pointer.hover_pos()) {
+                if metrics.hit.contains(pointer) || state.scrollbar_dragging {
+                    layout.ctx.set_cursor_icon(egui::CursorIcon::ResizeVertical);
                 }
             }
         }
@@ -458,6 +621,30 @@ impl<'a> TerminalView<'a> {
                     stroke: Stroke::new(1.0, fg),
                 });
                 x += cell_w;
+            }
+        }
+
+        if self.show_scrollbar {
+            if let Some(metrics) = scrollbar_metrics(panel_rect, &content.grid) {
+                let fg = self.theme.get_color(Color::Named(NamedColor::Foreground));
+                let track = egui::Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 32);
+                let thumb_alpha = if state.scrollbar_dragging { 180 } else { 112 };
+                let thumb = egui::Color32::from_rgba_unmultiplied(
+                    fg.r(),
+                    fg.g(),
+                    fg.b(),
+                    thumb_alpha,
+                );
+                shapes.push(Shape::Rect(RectShape::filled(
+                    metrics.track,
+                    CornerRadius::same(2),
+                    track,
+                )));
+                shapes.push(Shape::Rect(RectShape::filled(
+                    metrics.thumb,
+                    CornerRadius::same(2),
+                    thumb,
+                )));
             }
         }
 

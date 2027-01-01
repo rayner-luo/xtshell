@@ -60,7 +60,7 @@ bash scripts/build-linux-ubuntu2004-arm64.sh
 2.0 默认使用与 1.0 相同的平台数据目录 `com.rayner.xtshell`（例如
 `~/.local/share/com.rayner.xtshell` 或 `%APPDATA%\com.rayner.xtshell`），可直接复用
 1.0 的 `sessions.yaml`、`secret.key`、`known_hosts`。可用 `XTSHELL_DATA_DIR=/path` 覆盖。
-`settings.json` 持久化主题与默认终端设置（字体、字号、编码、配色、本地 Shell/参数）。
+`settings.json` 持久化主题与默认终端设置（字体、字号、编码、配色、本地 Shell/参数、终端滚动条显示开关）。
 
 自动化/调试环境变量：
 
@@ -78,6 +78,8 @@ bash scripts/build-linux-ubuntu2004-arm64.sh
 
 当前已在 2.0 上验证/实现:
 
+- 设置 → 默认：新增「终端滚动条」开关，开启后终端右侧显示可拖动滚动条并浏览回滚历史，关闭隐藏；「默认」菜单项沿用主题/语言菜单相同的图标尺寸与对齐。
+- SSH 新建/编辑会话的「转发」标签页新增 X11 转发：启用后在会话通道发送 `x11-req`，收到服务器 `x11` 通道时桥接到本地 X Server。使用 `XAUTHORITY` / `~/.Xauthority` 中当前显示的 MIT-MAGIC-COOKIE-1，找不到 cookie 时使用随机 cookie（要求本地 X Server 允许该连接）；支持 Unix socket、XQuartz 路径和 TCP（Windows 常用）。
 - CPU 软件渲染回退：winit + egui-winit + CPU 光栅器 + softbuffer，支持
   `--software` / `XTSHELL_RENDERER=software` 直接启动；GPU 初始化失败时自动以新进程回退。
   已在 Xvfb 下验证窗口启动、鼠标/键盘输入、诊断弹窗探测结果绘制；代码同时通过 Linux/Windows

@@ -50,6 +50,7 @@ struct TerminalDefaults {
     color_scheme: String,
     local_shell: String,
     local_shell_args: String,
+    show_terminal_scrollbar: bool,
 }
 
 impl TerminalDefaults {
@@ -61,6 +62,7 @@ impl TerminalDefaults {
             color_scheme: "dark".to_string(),
             local_shell: String::new(),
             local_shell_args: String::new(),
+            show_terminal_scrollbar: false,
         }
     }
 }
@@ -76,6 +78,7 @@ struct AppSettings {
     color_scheme: String,
     local_shell: String,
     local_shell_args: String,
+    show_terminal_scrollbar: bool,
 }
 
 impl Default for AppSettings {
@@ -90,6 +93,7 @@ impl Default for AppSettings {
             color_scheme: defaults.color_scheme,
             local_shell: defaults.local_shell,
             local_shell_args: defaults.local_shell_args,
+            show_terminal_scrollbar: defaults.show_terminal_scrollbar,
         }
     }
 }
@@ -160,6 +164,7 @@ struct DefaultsDialogState {
     color_scheme: String,
     local_shell: String,
     local_shell_args: String,
+    show_terminal_scrollbar: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -386,6 +391,7 @@ struct ProfileForm {
     forwards: Vec<ForwardForm>,
     socks5_enabled: bool,
     socks5_port: String,
+    x11_forwarding: bool,
     rdp_resolution: String,
     rdp_clipboard: bool,
     rdp_printers: bool,
@@ -522,6 +528,7 @@ impl ProfileForm {
             forwards: Vec::new(),
             socks5_enabled: false,
             socks5_port: "1080".to_string(),
+            x11_forwarding: false,
             rdp_resolution: "1280x800".to_string(),
             rdp_clipboard: true,
             rdp_printers: false,
@@ -617,6 +624,7 @@ impl ProfileForm {
                 .as_ref()
                 .map(|socks5| socks5.local_port.max(1).to_string())
                 .unwrap_or_else(|| "1080".to_string()),
+            x11_forwarding: profile.x11_forwarding,
             rdp_resolution: format!(
                 "{}x{}",
                 profile.rdp_width.unwrap_or(1280),
@@ -835,6 +843,7 @@ impl ProfileForm {
             } else {
                 None
             };
+            req.x11_forwarding = self.x11_forwarding;
         }
         if protocol == "rdp" {
             let (width, height) = parse_rdp_resolution(&self.rdp_resolution)
@@ -1201,6 +1210,7 @@ impl XtShellApp {
                 color_scheme: settings.color_scheme.clone(),
                 local_shell: settings.local_shell.clone(),
                 local_shell_args: settings.local_shell_args.clone(),
+                show_terminal_scrollbar: settings.show_terminal_scrollbar,
             },
             toolbar_icons: ToolbarIcons::load(&egui_ctx),
             loaded_terminal_fonts,
@@ -1266,6 +1276,7 @@ impl XtShellApp {
                         color_scheme: app.defaults.color_scheme.clone(),
                         local_shell: app.defaults.local_shell.clone(),
                         local_shell_args: app.defaults.local_shell_args.clone(),
+                        show_terminal_scrollbar: app.defaults.show_terminal_scrollbar,
                     };
                     app.defaults_dialog = Some(state);
                 }

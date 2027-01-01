@@ -50,6 +50,7 @@ pub async fn connect_session(
             sink,
             closed,
             host_key,
+            cfg.x11_forwarding,
         )
         .await
         {
