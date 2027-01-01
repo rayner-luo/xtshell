@@ -1,114 +1,253 @@
-# xtshell
+<p align="center">
+  <img src="src-tauri/icons/128x128@2x.png" alt="xtshell" width="112">
+</p>
 
-**SSH / Telnet / Serial / Local Shell / RDP 原生桌面终端与远程桌面管理工具。**
+<h1 align="center">xtshell</h1>
 
-xtshell 2.0 使用 Rust 与 `egui`/`eframe` 原生渲染，不依赖 WebView 或 Electron；无可用图形适配器时支持切换 CPU 软件渲染；终端控件基于 `alacritty_terminal`（Rust 版）。
-连接协议、会话、档案、SFTP、ZMODEM 等能力集中在无 UI 依赖的 `xtshell-core` 中，由原生应用、终端控件和核心库分层实现。
+<p align="center">
+  <b>A native desktop terminal and remote desktop manager for SSH, Telnet, serial consoles, local shells, and RDP.</b><br>
+  Built in Rust with egui/eframe — no WebView or Electron. SFTP, ZMODEM, port forwarding, SOCKS5, X11 forwarding, diagnostics, a local MCP server, and CPU software rendering are built in.
+</p>
 
-当前版本：**2.1.0** · [下载最新版](https://github.com/rayner-luo/xtshell/releases/latest) · [全部 Releases](https://github.com/rayner-luo/xtshell/releases) · [MIT 许可证](LICENSE)
+<p align="center">
+  <a href="https://github.com/rayner-luo/xtshell/releases/latest"><img src="https://img.shields.io/github/v/release/rayner-luo/xtshell?style=flat-square&color=0B7285&label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-0B7285?style=flat-square" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Rust-stable-orange?style=flat-square&logo=rust&logoColor=white" alt="Rust stable">
+  <img src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-4D6BFE?style=flat-square" alt="Windows, macOS and Linux">
+  <img src="https://img.shields.io/badge/Linux%20glibc-%E2%89%A5%202.31-0B7285?style=flat-square" alt="Linux packages require glibc 2.31 or newer">
+</p>
 
-> **版本选择**：Windows Server 2016 / 仅有基本显示器的 RDP 云主机可使用 2.0 的 CPU 软件渲染模式（启动参数 `--software` 或环境变量 `XTSHELL_RENDERER=software`）；也可以使用 [1.x 版本](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3)（Tauri + WebView2）。
+<p align="center">
+  <a href="https://github.com/rayner-luo/xtshell/releases/latest">Download</a> ·
+  <a href="#install-and-quick-start">Quick start</a> ·
+  <a href="#supported-platforms-and-protocols">Platforms &amp; protocols</a> ·
+  <a href="#core-capabilities">Capabilities</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="#further-documentation">Docs</a> ·
+  <a href="README.zh-CN.md">中文文档</a>
+</p>
 
-## 界面预览
+`xtshell` is an MIT-licensed native desktop application written in Rust. It brings SSH, Telnet, serial consoles, local shells, and IronRDP-backed graphical RDP sessions into one workspace, with a terminal widget built on `alacritty_terminal` and an interface rendered by `egui`/`eframe` — no WebView, Electron, or separate browser runtime.
 
-![xtshell 1.3.2 主界面](docs/screenshots/main.png)
+The UI-independent `xtshell-core` crate owns connection protocols, sessions, profiles, SFTP, and ZMODEM; `xtshell-terminal` provides the terminal widget; and `xtshell-rdp` contains the embedded RDP backend. Profiles, encrypted credentials, `known_hosts`, and settings stay on the local machine. xtshell 2.x reuses the 1.x `com.rayner.xtshell` data directory, so existing sessions and host records remain available after upgrading.
 
-*左侧目录树与 2.1.0 一致，会话、SFTP 和收起按钮集中在左侧竖栏。*
+The current release is **2.1.0**. GitHub Actions builds the Windows and macOS packages. Linux `.deb`/`.rpm` packages are built locally in Docker (Ubuntu 20.04, glibc 2.31 baseline), use standard file names, and are uploaded to the same Release.
 
-## 功能
+<p align="center">
+  <img src="docs/screenshots/main.png" alt="xtshell main window with the session tree in the left sidebar and a terminal workspace on the right" width="920">
+</p>
 
-### 多协议终端
+<p align="center">
+  <sub>Main window: sessions, SFTP, and collapse controls live in the left vertical rail. The established layout shown here is carried into 2.1.0.</sub>
+</p>
 
-- **RDP**：基于 IronRDP 的内嵌图形远程桌面标签，支持密码/NLA 认证、首次证书指纹确认、键盘/鼠标/滚轮输入、剪贴板重定向（Windows/macOS 支持文件传输，Linux 支持文本/图片）、磁盘目录重定向和默认打印机重定向。新建/编辑档案时可选择桌面分辨率，默认 1280x800；Windows 支持多个目录并启用 Easy Print，macOS/Linux 当前将第一个目录作为共享目录。暂不包含音频和摄像头重定向。
-- **SSH**：支持密码认证、私钥认证及私钥口令；内置 `known_hosts` 主机密钥校验，首次连接弹窗确认指纹，密钥变更时给出风险提示；转发标签页支持本地/远程端口转发、SOCKS5 动态代理和 X11 转发（需本机运行 X Server 并提供 `DISPLAY`）。
-- **终端**：`设置 → 默认 → 终端滚动条 → 显示滚动条` 可开关终端右侧滚动条；开启后支持拖动滚动条浏览回滚历史。
-- **Telnet**：跨数据块处理 IAC 协商序列，避免控制命令泄漏到终端输出。
-- **Serial**：支持配置串口、波特率、数据位、停止位和校验位。
-- **Local Shell**：在本机伪终端中运行 Shell，可分别配置可执行文件路径和启动参数。
+## Install and quick start
 
-### 会话与配置管理
+Download the package for your platform from [Releases](https://github.com/rayner-luo/xtshell/releases/latest). The [platform table](#supported-platforms-and-protocols) lists every release asset and its requirements.
 
-- 多会话标签页，支持切换、关闭、断开、重连、重命名和克隆。
-- 会话档案以文件夹树管理，支持新建、编辑、删除、拖拽整理和目录双击内联重命名。
-- 档案支持 SSH、Telnet、Serial、Local、RDP 五种协议，包含终端外观和 SSH 转发配置。
-- 密码与私钥口令使用 AES-256-GCM 加密后保存到本地。
-- 界面支持简体中文、繁體中文和 English，提供深色/浅色主题及多种终端配色方案。
+### Install the package
 
-### 文件与传输
+- **Windows 10/11 x64:** download and run `xtshell-2.1.0-win64-upx.exe`. It is a single UPX-compressed portable executable; no installer or separate runtime is needed.
+- **macOS 12+:** open the DMG and drag the app into **Applications**. Builds are ad-hoc signed and not notarized; if Gatekeeper blocks the first launch, right-click the app and choose **Open**.
+- **Linux x64 / arm64:** install the `.deb` or `.rpm` package for your architecture. Linux packages require **glibc ≥ 2.31** and an X11 or Wayland desktop session.
 
-- **SFTP**：在当前 SSH 会话上打开 SFTP 面板，支持目录浏览、上传、下载、新建目录、重命名和递归删除。
-- **SSH 本地端口转发**：本地监听端口经会话转发到远端目标。
-- **SOCKS5 动态代理**：等价于 `ssh -D`，仅监听 `127.0.0.1`、无需认证，随会话启停。
-- **ZMODEM**：支持远端 `sz`/`rz` 双向传输；同名冲突可覆盖、跳过或自动改名。
-- 提供 SFTP 和端口转发状态展示。
+```sh
+# Debian / Ubuntu (use xtshell_2.1.0_arm64.deb on arm64)
+sudo apt install ./xtshell_2.1.0_amd64.deb
 
-### 网络诊断
+# RHEL / Fedora (use xtshell-2.1.0-1.aarch64.rpm on arm64)
+sudo dnf install ./xtshell-2.1.0-1.x86_64.rpm
+```
 
-- **端口诊断**：从「工具 → 诊断」或工具栏诊断按钮打开，可探测目标 IP/主机名的单个端口、多个端口或端口范围，例如 `22,80,443,8000-8010`；显示开放、关闭、超时、错误状态及耗时，支持并发探测、停止和清空结果。
+### Complete your first connection
 
-### 终端体验
+1. Launch xtshell and press `Ctrl+N` (or click **New Session**).
+2. Choose the protocol, fill in the endpoint details, and optionally adjust the terminal or forwarding tabs. For a quick local test, choose **Local Shell** and leave the shell path empty to use the system default (Windows `cmd.exe` / Unix `$SHELL`).
+3. Connect. The first SSH connection asks you to confirm the host key; the first RDP connection asks you to confirm the server certificate fingerprint.
+4. Manage saved profiles in the left tree. Right-click to create connections or folders, edit, rename, delete, or connect; the toolbar and menu bar expose the same daily actions.
 
-- 终端字体、字号、配色、编码可按会话调整；支持 UTF-8、GBK、GB18030、Big5、Latin-1 等编码。
-- 鼠标选中自动复制；终端内右键粘贴。
-- 会话日志记录，显示输出时自动剥离 ANSI 控制序列。
-- 标签栏过长时可左右滚动，并自动把当前标签滚入可见区域。
+> **Basic displays and GPU-less hosts:** Windows uses DirectX 12 by default and automatically restarts in CPU software rendering mode if GPU initialization fails. You can force it with `--software`, `--renderer=software`, or `XTSHELL_RENDERER=software`; `WGPU_BACKEND=gl` still forces the GPU OpenGL path. CPU rendering needs no DirectX 12, Vulkan, or OpenGL and suits pure terminal work on Windows Server 2016 / RDP basic-display hosts, though large embedded RDP frames are limited by CPU performance. The runtime log is `xtshell.log` in the data directory.
 
-### 内置 MCP 服务
+## Supported platforms and protocols
 
-- 应用内置本地 MCP Streamable HTTP 服务，默认地址为 `http://127.0.0.1:9567/mcp`，仅监听回环地址。
-- 默认端口被占用时自动顺延，实际地址可在「工具 → MCP」中查看；也可通过 `XTSHELL_MCP_PORT` 指定起始端口。
-- 提供 7 个工具：`create_session`、`close_session`、`list_sessions`、`list_profiles`、`connect_profile`、`send_input`、`get_output`。
-- 支持 MCP 的客户端可直接连接该地址，用外部 Agent 创建、操作和读取 xtshell 会话。
+### Platform packages
 
-## 下载与安装
+| Platform | Architecture | Release asset | Notes |
+| --- | --- | --- | --- |
+| Windows 10/11 | x64 | `xtshell-<version>-win64-upx.exe` | Portable single executable, UPX `--best --lzma` |
+| macOS 12+ | Apple Silicon (arm64) | `xtshell_<version>_aarch64.dmg` | DMG, ad-hoc signed, not notarized |
+| macOS 12+ | Intel (x64) | `xtshell_<version>_x64.dmg` | DMG, ad-hoc signed, not notarized |
+| Debian / Ubuntu | amd64 | `xtshell_<version>_amd64.deb` | Built in Ubuntu 20.04 Docker, glibc ≥ 2.31 |
+| Debian / Ubuntu | arm64 | `xtshell_<version>_arm64.deb` | Built in Ubuntu 20.04 Docker, glibc ≥ 2.31 |
+| RHEL / Fedora | x86_64 | `xtshell-<version>-1.x86_64.rpm` | Built in Ubuntu 20.04 Docker, glibc ≥ 2.31 |
+| RHEL / Fedora | aarch64 | `xtshell-<version>-1.aarch64.rpm` | Built in Ubuntu 20.04 Docker, glibc ≥ 2.31 |
 
-最新版本：**2.1.0**。文件可从 [Releases 页面](https://github.com/rayner-luo/xtshell/releases/latest) 下载，各文件命名如下（`<version>` 为版本号）：
+All Linux packages share the **glibc ≥ 2.31** baseline (Ubuntu 20.04+, Debian 11+, Kylin V10, openKylin, RHEL/Fedora 9+, and compatible distributions) and use standard file names — there is no separate openKylin flavor. They are built locally with Docker in Ubuntu 20.04 and uploaded to each Release; GitHub Actions builds only Windows and macOS. Release pages show GitHub-computed SHA-256 digests for every asset, and the workflow attaches `SHA256SUMS.txt` for the CI-built Windows/macOS files.
 
-| 平台 | 文件 | 说明 |
-| --- | --- | --- |
-| Windows 10/11 x64 | `xtshell-<version>-win64-upx.exe` | UPX 便携版，免安装 |
-| macOS 12+ Apple Silicon | `xtshell_<version>_aarch64.dmg` | DMG，ad-hoc 签名，未公证 |
-| macOS 12+ Intel | `xtshell_<version>_x64.dmg` | DMG，ad-hoc 签名，未公证 |
-| Ubuntu / Debian x64 | `xtshell_<version>_amd64.deb` | 本地 Docker（Ubuntu 20.04）构建，glibc ≥ 2.31 |
-| Ubuntu / Debian arm64 | `xtshell_<version>_arm64.deb` | 本地 Docker（Ubuntu 20.04）构建，glibc ≥ 2.31 |
-| RHEL / Fedora x64 | `xtshell-<version>-1.x86_64.rpm` | 本地 Docker（Ubuntu 20.04）构建，glibc ≥ 2.31 |
-| RHEL / Fedora arm64 | `xtshell-<version>-1.aarch64.rpm` | 本地 Docker（Ubuntu 20.04）构建，glibc ≥ 2.31 |
+### Protocol support
 
-- Windows 便携版是单个 exe，不需要单独安装运行时。Windows 默认使用 DirectX 12 渲染；主渲染后端启动失败时，程序会在新进程中自动回退到 CPU 软件渲染（winit + egui + softbuffer）。也可在启动时显式添加 `--software`（或 `--renderer=software`，或设置 `XTSHELL_RENDERER=software`）直接使用 CPU 软件渲染；设置 `WGPU_BACKEND=gl` 仍可强制使用 GPU OpenGL 路径。启动失败时会弹出错误提示，详细信息写入数据目录下的 `xtshell.log`。
-- 无图形适配器的 Windows Server 2016 RDP 云主机 / 基本显示器环境，请使用 CPU 软件渲染模式；该模式不依赖 DirectX 12、Vulkan 或 OpenGL，适合纯终端与基本界面使用，内嵌 RDP 大画面帧率会受 CPU 性能限制。
-- Linux 包统一要求 **glibc ≥ 2.31**（适用于 Ubuntu 20.04+、Debian 11+、麒麟 V10、openKylin、RHEL/Fedora 9+ 等），运行环境需有可用的 X11 或 Wayland 桌面会话。所有 Linux 包使用标准命名，不再发布单独的 openKylin 版本。
-- Linux 包由本地 Docker（Ubuntu 20.04）构建，GitHub Actions 只构建 Windows 与 macOS。x86_64 Linux/WSL 主机执行 `cd apps/xtshell-desktop && bash scripts/build-linux-docker.sh` 会同时生成 amd64 与 arm64 的 `.deb`/`.rpm`（分别由 [build-linux-ubuntu2004.sh](apps/xtshell-desktop/scripts/build-linux-ubuntu2004.sh) 与交叉编译脚本 [build-linux-ubuntu2004-arm64.sh](apps/xtshell-desktop/scripts/build-linux-ubuntu2004-arm64.sh) 完成）；ARM64 主机执行同一入口脚本生成原生 arm64 包。产物输出到 `apps/xtshell-desktop/dist/`。
-- macOS 包仅做 ad-hoc 签名、未经过 Apple 公证；首次运行如被拦截，请在 Finder 中右键选择「打开」。
-- 每个 Release 附带 `SHA256SUMS.txt`，可用于核对下载文件的 SHA-256。
+| Protocol | Capabilities |
+| --- | --- |
+| **SSH** | Password, private key, and key passphrase authentication; `known_hosts` host-key verification with a first-use prompt and change warning; local port forwarding, SOCKS5 dynamic proxy, X11 forwarding, SFTP, and ZMODEM within a session. |
+| **RDP** | Embedded graphical session via IronRDP: password/NLA authentication, first-use certificate fingerprint confirmation, keyboard/mouse/wheel input, clipboard redirection (file transfer on Windows/macOS; text and images on Linux), shared folders, and default-printer redirection. Default resolution is 1280×800 and is configurable per profile. Audio and camera redirection are not included yet. While the remote desktop has focus, arrow keys, Tab, and Escape stay in the RDP session. |
+| **Telnet** | IAC negotiation spans arbitrary data chunks so control bytes do not leak into terminal output. |
+| **Serial** | Configurable serial port, baud rate, data bits, stop bits, and parity. |
+| **Local Shell** | Runs a shell in a local PTY; the executable path and launch arguments are configured separately. |
 
-## 数据目录与 1.0 兼容
+On Windows, RDP profile redirection supports multiple shared directories and enables Easy Print; on macOS and Linux, the first configured directory is shared.
 
-xtshell 2.0 默认复用 1.0 的数据目录，已有会话档案、密钥和主机记录可直接继续使用，无需导入或转换：
+## Core capabilities
 
-| 平台 | 默认目录 |
+### Native terminal and remote-desktop workspace
+
+Every connection opens as a tab in the same native window.
+
+- **Session control.** Switch, close, disconnect, reconnect, rename, and clone tabs. Tabs show connection state, the tab strip scrolls with ‹ / › controls when it overflows, and the active tab is always kept in view.
+- **Profile tree.** Organize SSH, Telnet, serial, local shell, and RDP profiles in folders. Create, edit, delete, drag-and-drop, inline-rename, and connect from context menus. The profile editor groups settings into **General**, **Terminal**, and **Forwarding** tabs.
+- **Local credentials.** Passwords and private-key passphrases are encrypted with AES-256-GCM and stored in `sessions.yaml`. Remembering a secret is opt-in; submitting a blank password while editing keeps the existing stored secret.
+- **SSH trust.** Host keys are verified against `known_hosts`, first connections require confirmation, and changed keys raise a warning.
+- **Graphical RDP.** RDP profiles include resolution, clipboard/folder/printer redirection, and authentication settings. The first connection asks for certificate fingerprint confirmation. Remote audio and camera redirection are not supported yet.
+
+### Files, forwarding, and diagnostics
+
+- **SFTP in the sidebar.** For an SSH session, switch to the SFTP tab to browse directories, upload and download files, create folders, rename entries, and delete recursively. A right-click menu provides file and directory actions, and the path bar supports direct navigation.
+- **ZMODEM transfers.** Remote `sz` (receive) and `rz` (send) are bridged to native file and folder pickers. Name conflicts can be overwritten, skipped, or automatically renamed. Protocol markers and trailing line breaks are cleaned from terminal output.
+- **SSH local port forwarding.** Rules in a profile’s Forwarding tab listen on a local address/port and tunnel through the session to a remote target. Per-session status shows listeners, targets, and failures, and forwarding stops when the session closes.
+- **SOCKS5 dynamic proxy.** Equivalent to `ssh -D`, it listens only on `127.0.0.1`, requires no authentication, supports CONNECT, and starts and stops with the session.
+- **X11 forwarding (2.1.0).** The SSH Forwarding tab can request `x11-req` and bridge server `x11` channels to a local X server. xtshell reads the MIT-MAGIC-COOKIE-1 for the current display from `XAUTHORITY` / `~/.Xauthority`; if no cookie is found, it uses a random cookie (the local X server must allow that connection). Unix sockets, the macOS XQuartz socket path, and TCP are supported. With no `DISPLAY`, it tries display `:0` via `127.0.0.1:6000`.
+- **Port diagnostics.** **Tools → Diagnostics** probes a single port, a list, or a range (for example `22,80,443,8000-8010`) against a host or IP. Results show open, closed, timeout, and error states with elapsed time; scans run concurrently and can be stopped or cleared.
+
+### Terminal ergonomics and interface
+
+- **Fonts, colors, and encodings.** Configure defaults or per-session overrides for font family, font size, terminal color scheme, and encoding. Supported encodings include UTF-8, GBK, GB18030, Big5, and Latin-1; per-tab overrides can be saved back to the profile.
+- **Optional scrollbar.** **Settings → Defaults → Terminal scrollbar → Show scrollbar** enables a draggable terminal scrollbar for browsing scrollback history. It is off by default, and the choice is persisted in `settings.json`.
+- **Clipboard and logs.** Selecting text copies it automatically, right-click pastes inside a terminal, and session logging strips ANSI control sequences before writing text logs.
+- **Interface languages and themes.** Switch between Simplified Chinese, Traditional Chinese, and English from **Settings → Language**, and between dark and light themes with multiple terminal color schemes.
+- **RDP keyboard focus.** When the RDP desktop is focused, arrow keys, Tab, and Escape are reserved for the remote session instead of moving focus into the surrounding UI.
+
+### Local MCP automation
+
+xtshell embeds a local MCP Streamable HTTP server with stateless JSON responses. MCP-capable clients can connect directly and create, operate, and read xtshell sessions.
+
+- **Endpoint:** `http://127.0.0.1:9567/mcp` by default, listening only on loopback.
+- **Port fallback:** if the default port is in use, xtshell tries consecutive ports until one binds. Set `XTSHELL_MCP_PORT` to choose the starting port; **Tools → MCP** shows the actual address and can copy the URL or a client configuration.
+- **Seven tools:** `create_session`, `close_session`, `list_sessions`, `list_profiles`, `connect_profile`, `send_input`, and `get_output`.
+- **Local scope:** the service is not exposed on external interfaces. Do not forward its port to untrusted networks.
+
+### Native rendering with software fallback
+
+The desktop UI uses `egui`/`eframe` with `wgpu` by default. The terminal widget is built on `alacritty_terminal`. When GPU initialization fails, xtshell starts a new process using a CPU renderer (winit + egui-winit + a custom software rasterizer + softbuffer). CPU mode does not depend on DirectX 12, Vulkan, or OpenGL and supports menus, dialogs, terminal output, and RDP frame updates; large RDP frames are slower on CPU. Run with `--software` or `--renderer=software` to force it.
+
+## How it works and security boundaries
+
+```text
+xtshell desktop app (egui / eframe)
+├── terminal tabs: SSH · Telnet · Serial · Local shell
+├── graphical tab: RDP (IronRDP)
+├── workspace tools: profiles · SFTP · ZMODEM · forwarding · diagnostics · MCP
+└── local data: com.rayner.xtshell (sessions.yaml, secret.key, known_hosts, settings.json)
+```
+
+### Local-first data
+
+xtshell reuses the 1.x data directory, so profiles, keys, and host records carry over directly:
+
+| Platform | Default data directory |
 | --- | --- |
 | Windows | `%APPDATA%\com.rayner.xtshell` |
 | macOS | `~/Library/Application Support/com.rayner.xtshell` |
-| Linux | `$XDG_DATA_HOME/com.rayner.xtshell`，默认 `~/.local/share/com.rayner.xtshell` |
+| Linux | `$XDG_DATA_HOME/com.rayner.xtshell` (default `~/.local/share/com.rayner.xtshell`) |
 
-目录中的主要文件：`sessions.yaml`（会话档案与文件夹）、`secret.key`（本地凭据加密密钥）、`known_hosts`（SSH 主机密钥）、`settings.json`（2.0 界面与终端设置）。**请像保护密码一样保护整个数据目录**，尤其是 `secret.key`。
+- `sessions.yaml` stores session profiles and folders; `secret.key` is the local encryption key; `known_hosts` stores trusted SSH host keys; `settings.json` stores 2.x interface and terminal defaults.
+- Set `XTSHELL_DATA_DIR=/path/to/data` to run with an isolated or temporary data directory.
+- **Protect the entire data directory like a password store**, especially `secret.key`. Passwords and private-key passphrases are encrypted with AES-256-GCM, and decryption requires the local key.
 
-临时测试或隔离运行时，可设置 `XTSHELL_DATA_DIR=/path/to/data` 覆盖数据目录；2.0 的完整调试环境变量见 [apps/xtshell-desktop/README.md](apps/xtshell-desktop/README.md)。
+### Trust and network boundaries
 
-## 快速开始（从源码运行）
+- **SSH:** `known_hosts` verification with explicit first-use confirmation and changed-key warnings.
+- **RDP:** password/NLA authentication and a first-use server certificate fingerprint prompt.
+- **X11 forwarding:** uses a local X server and the current display’s cookie when available; without a cookie it falls back to a random one, which only works if that X server permits the connection.
+- **MCP:** loopback-only HTTP service on `127.0.0.1`; do not expose it externally.
+- **Forwarding and proxies:** local port forwarding and SOCKS5 are session-scoped and stop when the SSH session closes. SOCKS5 binds to `127.0.0.1` only.
+- **Upgrading from 1.x:** 2.x reads the existing `sessions.yaml`, `secret.key`, and `known_hosts` without a conversion step and keeps new UI/terminal settings in a separate `settings.json`. The older Tauri-based [v1.3.3 release](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3) remains available for legacy environments.
 
-要求 Rust stable（建议 1.89+）和可用的本地桌面环境。
+## What's new in 2.1.0
 
-```bash
-cd apps/xtshell-desktop
-cargo run --release --bin xtshell2
-# 无 GPU / 基本显示器 / Windows Server 2016 RDP 环境
-cargo run --release --bin xtshell2 -- --software
+- **Terminal scrollbar toggle.** **Settings → Defaults → Terminal scrollbar → Show scrollbar** enables a draggable scrollbar for scrollback history; it is disabled by default and saved in `settings.json`.
+- **SSH X11 forwarding.** The Forwarding tab of an SSH profile can now request `x11-req` and bridge server `x11` channels to a local X server.
+- **Settings menu polish.** The Settings dropdown matches the width of the other top-level menus, and its **Default** row uses the same icon sizing and alignment as **Theme** and **Language**.
+- **macOS sidebar resizing.** The sidebar boundary can be dragged to the right again, with left-side narrowing and width bounds preserved.
+- **RDP focus fix.** When the remote desktop is focused, arrow keys, Tab, and Escape stay in the RDP session.
+- **Unified Linux packaging.** Linux packages are built locally with Docker (Ubuntu 20.04), use standard file names, and share a glibc ≥ 2.31 baseline. The separate openKylin flavor was retired; GitHub Actions builds Windows and macOS only.
+
+## FAQ
+
+### Does xtshell require Electron, a WebView, or a separately installed runtime?
+
+No. The interface is rendered natively with `egui`/`eframe` in Rust. The Windows download is a single portable executable, macOS is distributed as a DMG, and Linux packages install the native binary. Terminal emulation uses `alacritty_terminal`, and RDP uses IronRDP.
+
+### Can I run xtshell on Windows Server 2016 or a cloud RDP host with only a basic display adapter?
+
+Yes. Windows uses DirectX 12 by default and automatically falls back to CPU software rendering in a new process if GPU initialization fails. You can force CPU mode with `--software`, `--renderer=software`, or `XTSHELL_RENDERER=software`. `WGPU_BACKEND=gl` can still force the GPU OpenGL path. CPU mode is suitable for terminal work on basic-display hosts; large embedded RDP frames will be slower because they are rendered by the CPU.
+
+### Which Linux distributions are supported, and why is there no separate openKylin package?
+
+All Linux packages target **glibc ≥ 2.31** and are built in an Ubuntu 20.04 Docker environment, so one standard package set covers Ubuntu 20.04+, Debian 11+, Kylin V10, openKylin, RHEL/Fedora 9+, and compatible distributions. Asset names are `xtshell_<version>_amd64.deb`, `xtshell_<version>_arm64.deb`, `xtshell-<version>-1.x86_64.rpm`, and `xtshell-<version>-1.aarch64.rpm`. GitHub Actions intentionally builds only Windows and macOS; Linux packages are built locally with Docker and uploaded to the Release.
+
+### Can I keep my 1.x sessions, keys, and known hosts?
+
+Yes. xtshell 2.x uses the same `com.rayner.xtshell` data directory as 1.x and loads existing `sessions.yaml`, `secret.key`, and `known_hosts` directly. New 2.x settings are stored separately in `settings.json`. The 1.x Tauri release is still available at [v1.3.3](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3).
+
+### Does RDP support audio or camera redirection?
+
+Not yet. RDP currently supports clipboard redirection (text and images on Linux; file transfer on Windows and macOS), shared folders, and default-printer redirection, plus keyboard, mouse, and wheel input. Audio and camera redirection are not implemented.
+
+### What do I need for SSH X11 forwarding?
+
+The local machine needs a running X server. `DISPLAY` selects the target display; if it is unset, xtshell tries display `:0` through `127.0.0.1:6000`. xtshell reads MIT-MAGIC-COOKIE-1 from `XAUTHORITY` or `~/.Xauthority` for the current display; if no matching cookie exists, it generates a random cookie, which requires the local X server to allow that connection. Unix sockets, the macOS XQuartz socket path, and TCP are supported.
+
+### How are credentials stored, and is the MCP server reachable from the network?
+
+Passwords and private-key passphrases are encrypted with AES-256-GCM and stored locally using `secret.key`; protect the whole data directory. The MCP server binds only to `127.0.0.1:9567` (or the next free port from `XTSHELL_MCP_PORT`) and is not exposed to external interfaces by default. Do not port-forward it to untrusted networks.
+
+### Is xtshell free and open source?
+
+Yes. xtshell is released under the [MIT License](LICENSE). The source, issue tracker, releases, and documentation are hosted at [rayner-luo/xtshell](https://github.com/rayner-luo/xtshell).
+
+## Further documentation
+
+| Document | What it covers |
+| --- | --- |
+| [Releases](https://github.com/rayner-luo/xtshell/releases) | Downloadable builds, checksums, and release notes for every version |
+| [Desktop app development guide](apps/xtshell-desktop/README.md) | 2.x architecture, automation/debug environment variables, build and packaging details, and module layout (Chinese) |
+| [Core library README](crates/xtshell-core/README.md) | UI-independent modules, host integration, and core tests (English) |
+| [Terminal widget README](crates/xtshell-terminal/README.md) | The `egui_term` fork, differences from upstream, and license notes (English) |
+| [Release workflow](.github/workflows/release.yml) | GitHub Actions pipeline for Windows/macOS builds and Release publishing |
+| [Legacy 1.x release](https://github.com/rayner-luo/xtshell/releases/tag/v1.3.3) | Historical Tauri + Vue/WebView2 version |
+
+### Repository layout
+
+```text
+apps/xtshell-desktop/     2.x native desktop app (egui / eframe, winit, softbuffer)
+crates/xtshell-core/      UI-independent core: sessions, protocols, profiles, SFTP, ZMODEM
+crates/xtshell-terminal/  Terminal widget based on alacritty_terminal (egui_term fork)
+crates/xtshell-rdp/       Embedded RDP backend built on IronRDP
+src/, src-tauri/          1.x Tauri + Vue legacy source (retained)
+docs/                     README screenshots
+.github/workflows/        Release workflows
 ```
 
-Linux 上构建需要以下系统依赖（Ubuntu 22.04/24.04）：
+## Development, acknowledgements, and license
 
-```bash
+### Build from source
+
+You need Rust stable (1.89+ recommended), Git, and a local desktop environment.
+
+- **Windows:** Visual Studio Build Tools (C++/MSVC) and the `x86_64-pc-windows-msvc` Rust target.
+- **macOS:** Xcode Command Line Tools.
+- **Linux (Ubuntu 22.04/24.04):**
+
+```sh
 sudo apt-get update
 sudo apt-get install -y build-essential cmake pkg-config \
   libssl-dev libudev-dev libwayland-dev libxkbcommon-dev \
@@ -116,57 +255,43 @@ sudo apt-get install -y build-essential cmake pkg-config \
   libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libfontconfig1-dev
 ```
 
-Windows 需要安装 **Visual Studio Build Tools（C++/MSVC）** 与 Rust 的 `x86_64-pc-windows-msvc` 目标；macOS 需要 Xcode Command Line Tools。
-
-### 检查与测试
-
-```bash
-# 2.0 原生应用
+```sh
+# Build, test, and run the desktop app
 cd apps/xtshell-desktop
-cargo check
+cargo build --release --locked --bin xtshell2
+cargo test --locked --bin xtshell2
+cargo run --release --locked --bin xtshell2   # add "-- --software" for CPU rendering
 
-# 核心库单元测试
+# Core library tests
 cd ../../crates/xtshell-core
+cargo test
+
+# Terminal widget tests
+cd ../xtshell-terminal
 cargo test
 ```
 
-### 发布新版本
+Windows cross-compilation from Linux, packaging scripts, and automation hooks are documented in the [desktop app development guide](apps/xtshell-desktop/README.md).
 
-推送 `v2.*` 格式的标签会触发 [Release](.github/workflows/release.yml) 工作流：构建 Windows x64 与 macOS x64/arm64 产物，完成后自动创建或更新 GitHub Release，并上传工作流产物与 `SHA256SUMS.txt`。**GitHub Actions 不再构建 Linux 版本**：Linux 包在本地用 Docker（Ubuntu 20.04，glibc ≥ 2.31）通过 `apps/xtshell-desktop/scripts/build-linux-docker.sh` 构建后手动上传到对应 Release。
+### Build Linux packages with Docker
 
-```bash
-git tag -a v2.1.0 -m 'Release v2.1.0'
-git push origin v2.1.0
+Linux packages are not produced by GitHub Actions. They are built locally in an Ubuntu 20.04 container with a **glibc 2.31** baseline:
+
+```sh
+cd apps/xtshell-desktop
+bash scripts/build-linux-docker.sh
 ```
 
-Windows 交叉构建、脚本打包和发布产物命名的细节见 [2.0 应用开发文档](apps/xtshell-desktop/README.md)。
+On an x86_64 Linux/WSL host this builds both amd64 and arm64 packages; on an arm64 host it builds the native arm64 packages. Outputs go to `apps/xtshell-desktop/dist/` with the standard names listed above. `package-linux-native.sh` defaults to `GLIBC_MIN=2.31` and writes `libc6 (>= 2.31)` into the Debian control file and `glibc >= 2.31` into the RPM requirements.
 
-## 仓库结构
+### Release process
 
-```text
-apps/xtshell-desktop/     2.0 原生桌面应用（egui / eframe + CPU 软件渲染回退）
-crates/xtshell-core/      无 UI 依赖的核心库：会话、协议、档案、SFTP、ZMODEM
-crates/xtshell-terminal/  基于 alacritty_terminal 的 egui 终端控件
-src/                     1.x Tauri + Vue 旧版源码（保留）
-src-tauri/                1.x Tauri 后端源码（保留）
-.github/workflows/        2.0 多平台发布工作流
-docs/                     设计文档与截图
-```
+Bump the version in `apps/xtshell-desktop/Cargo.toml` (and `Cargo.lock`), commit, then push a `v2.*` tag such as `v2.1.0`. The [Release workflow](.github/workflows/release.yml) builds Windows x64 and macOS x64/arm64, creates or updates the GitHub Release, and attaches the artifacts plus `SHA256SUMS.txt`. Linux `.deb`/`.rpm` packages are built locally with Docker and uploaded to the same Release; the workflow preserves manually uploaded Linux assets when it runs again.
 
-2.0 应用源码位于 `apps/xtshell-desktop/src/app/`，按功能拆分为菜单、侧栏、终端、对话框、SFTP、设置、主题等模块；详细架构与已实现功能清单见 [应用开发文档](apps/xtshell-desktop/README.md)。
+### Acknowledgements
 
-## 最近更新（2.1.0）
+xtshell builds on the Rust open-source ecosystem. Thanks to [egui / eframe](https://github.com/emilk/egui), [alacritty_terminal](https://github.com/alacritty/alacritty), [egui_term](https://github.com/kemokempo/egui_term), [IronRDP](https://github.com/Devolutions/IronRDP), [russh](https://github.com/Eugeny/russh), [russh-sftp](https://github.com/Eugeny/russh-sftp), [rmcp](https://github.com/modelcontextprotocol/rust-sdk), and the other crates that make this project possible. The terminal widget in `crates/xtshell-terminal` is a fork of `egui_term`; the original copyright and MIT license notice are retained.
 
-- 修复 macOS 等平台上左侧栏边界无法向右拉伸的问题：改用独立的顶层拖拽条，避免终端区域抢占边界输入；同时支持向左收窄和宽度范围限制。
-- 修复连接 RDP 桌面后，在远端编辑文字时方向键失灵/焦点跑到 RDP 桌面外的问题：RDP 聚焦时锁定方向键、Tab 和 Escape，不再被界面焦点导航吞掉。
-- 设置菜单宽度与其它菜单统一，“默认”菜单项图标尺寸与“主题/语言”一致。
-- 设置 → 默认新增终端滚动条开关，可显示或隐藏终端右侧滚动条。
-- SSH 新建会话的转发标签页新增 X11 转发；需要本机运行 X Server 并设置 DISPLAY。
-- Linux 构建流程改为本地 Docker（Ubuntu 20.04）构建，统一 glibc ≥ 2.31 基线和标准文件名，不再单独发布 openKylin 版本；GitHub Actions 仅构建 Windows/macOS。
-- 版本号升级为 2.1.0。
+### License
 
-更多变更与历史版本见 [Releases](https://github.com/rayner-luo/xtshell/releases)。
-
-## 许可证
-
-本项目采用 [MIT 许可证](LICENSE)。`crates/xtshell-terminal` 基于 MIT 许可的 [egui_term](https://github.com/kemokempo/egui_term) 修改，原版权与许可声明予以保留。
+xtshell is released under the [MIT License](LICENSE). © 2026 rayner-luo.
