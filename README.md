@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a id="zh"></a><a href="#zh">简体中文</a> | <a href="#english">English</a>
+  <a id="zh"></a><a href="#user-content-zh">简体中文</a> | <a href="#user-content-english">English</a>
 </p>
 
 <p align="center">
@@ -302,7 +302,7 @@ xtshell 以 [MIT 许可证](LICENSE) 开源。© 2026 rayner-luo。
 ---
 
 <p align="center">
-  <a id="english"></a><a href="#zh">简体中文</a> | <a href="#english">English</a>
+  <a id="english"></a><a href="#user-content-zh">简体中文</a> | <a href="#user-content-english">English</a>
 </p>
 
 <p align="center">
